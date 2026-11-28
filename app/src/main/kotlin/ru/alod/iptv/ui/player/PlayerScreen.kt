@@ -154,7 +154,7 @@ fun PlayerScreen(
         ),
       )
     }
-    if (state.isLoading || state.isBuffering) {
+    if ((state.isLoading || state.isBuffering) && state.error == null) {
       CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
     }
     state.error?.let { error ->

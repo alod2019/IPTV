@@ -19,6 +19,7 @@ import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import okio.Buffer
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -41,6 +42,10 @@ class PlayerViewModelTest {
       .open("hls/segment.ts").use { it.readBytes() }
     server.dispatcher = object : Dispatcher() {
       override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+        "/stalled.m3u8" -> MockResponse()
+          .setHeader("Content-Type", "application/vnd.apple.mpegurl")
+          .setBody(hlsManifest())
+          .throttleBody(1, 1, TimeUnit.SECONDS)
         "/live.m3u8" -> MockResponse()
           .setHeader("Content-Type", "application/vnd.apple.mpegurl")
           .setBody(hlsManifest())
@@ -98,7 +103,35 @@ class PlayerViewModelTest {
     }
   }
 
-  private fun createViewModel(repository: PlaylistRepository): PlayerViewModel {
+  @Test
+  fun channelLoadingFailure_showsGenericError() {
+    val viewModel = createViewModel(
+      DelayedRepository(
+        channel(),
+        CompletableDeferred(Unit),
+        failure = IllegalStateException("Database unavailable"),
+      ),
+    )
+
+    assertEquals(PlayerError.GENERIC, awaitError(viewModel))
+    assertFalse(viewModel.uiState.value.isLoading)
+  }
+
+  @Test
+  fun stalledPlayback_showsTimeoutInsteadOfBufferingForever() {
+    val viewModel = createViewModel(
+      DelayedRepository(channel("/stalled.m3u8"), CompletableDeferred(Unit)),
+      bufferingTimeoutMillis = 200,
+    )
+
+    assertEquals(PlayerError.TIMEOUT, awaitError(viewModel))
+    assertFalse(viewModel.uiState.value.isBuffering)
+  }
+
+  private fun createViewModel(
+    repository: PlaylistRepository,
+    bufferingTimeoutMillis: Long = 30_000,
+  ): PlayerViewModel {
     val application = ApplicationProvider.getApplicationContext<Application>()
     val store = ViewModelStore()
     viewModelStore = store
@@ -113,6 +146,7 @@ class PlayerViewModelTest {
             repository,
             CHANNEL_ID,
             StreamMediaItemFactory(OkHttpClient()),
+            bufferingTimeoutMillis,
           ) as T
         },
       )[PlayerViewModel::class.java]
@@ -129,12 +163,21 @@ class PlayerViewModelTest {
     throw AssertionError("Player was not created")
   }
 
-  private fun channel() = Channel(
+  private fun awaitError(viewModel: PlayerViewModel): PlayerError {
+    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+    while (System.nanoTime() < deadline) {
+      viewModel.uiState.value.error?.let { return it }
+      Thread.sleep(25)
+    }
+    throw AssertionError("Playback error was not shown")
+  }
+
+  private fun channel(path: String = "/live.m3u8") = Channel(
     id = CHANNEL_ID,
     playlistId = 1,
     stableKey = "channel",
     name = "Channel",
-    streamUrl = server.url("/live.m3u8").toString(),
+    streamUrl = server.url(path).toString(),
     logoUrl = null,
     groupName = null,
     tvgId = null,
@@ -159,6 +202,7 @@ class PlayerViewModelTest {
 private class DelayedRepository(
   private val channel: Channel,
   private val channelLoaded: CompletableDeferred<Unit>,
+  private val failure: Throwable? = null,
 ) : PlaylistRepository {
   override fun observePlaylists(): Flow<List<Playlist>> = emptyFlow()
 
@@ -190,6 +234,7 @@ private class DelayedRepository(
 
   override suspend fun getChannel(channelId: Long): Channel {
     channelLoaded.await()
+    failure?.let { throw it }
     return channel
   }
 }

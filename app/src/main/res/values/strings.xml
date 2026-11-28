@@ -48,7 +48,7 @@
     <string name="player_error_network">Не удалось загрузить поток. Проверьте сеть и доступность канала.</string>
     <string name="player_error_timeout">Время ожидания видеопотока истекло.</string>
     <string name="player_error_unsupported">Формат потока не поддерживается.</string>
-    <string name="player_error_generic">Ошибка воспроизведения. Попробуйте ещё раз.</string>
+    <string name="player_error_generic">Ошибка воспроизведения</string>
     <string name="back">Назад</string>
     <string name="aspect_ratio">Изменить соотношение сторон</string>
 </resources>
