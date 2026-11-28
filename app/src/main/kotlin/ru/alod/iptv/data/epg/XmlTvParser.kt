@@ -6,6 +6,7 @@ import java.util.Locale
 import java.util.TimeZone
 import javax.xml.parsers.SAXParserFactory
 import org.xml.sax.Attributes
+import org.xml.sax.SAXException
 import org.xml.sax.helpers.DefaultHandler
 
 class XmlTvParser {
@@ -29,8 +30,11 @@ class XmlTvParser {
     private var title: String? = null
     private var description: String? = null
     private var currentText: StringBuilder? = null
+    private var documentDepth = 0
 
     override fun startElement(uri: String, localName: String, qName: String, attributes: Attributes) {
+      if (documentDepth == 0 && qName != "tv") throw SAXException("Expected XMLTV root element")
+      documentDepth++
       when (qName) {
         "programme" -> {
           channelId = attributes.getValue("channel")
@@ -50,12 +54,12 @@ class XmlTvParser {
 
     override fun endElement(uri: String, localName: String, qName: String) {
       when (qName) {
-        "title" -> {
-          title = currentText.toString().trim().ifEmpty { null }
+        "title" -> currentText?.let { text ->
+          title = text.toString().trim().ifEmpty { null }
           currentText = null
         }
-        "desc" -> {
-          description = currentText.toString().trim().ifEmpty { null }
+        "desc" -> currentText?.let { text ->
+          description = text.toString().trim().ifEmpty { null }
           currentText = null
         }
         "programme" -> {
@@ -78,6 +82,7 @@ class XmlTvParser {
           currentText = null
         }
       }
+      documentDepth--
     }
 
     private fun parseDate(value: String?): Long? {

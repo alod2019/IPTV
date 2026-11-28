@@ -3,6 +3,7 @@ package ru.alod.iptv.data.epg
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import org.xml.sax.SAXException
 
 class XmlTvParserTest {
   @Test
@@ -33,6 +34,30 @@ class XmlTvParserTest {
     assertNull(programs[1].description)
     assertEquals("Новости", programs[2].title)
     assertEquals(-2 * 60 * 60 * 1000L, programs[2].startMillis)
+  }
+
+  @Test
+  fun keepsFirstTitleAndDescriptionInPreferredLanguage() {
+    val programs = XmlTvParser().parse(
+      """
+      <tv>
+        <programme start="19700101000000 +0000" stop="19700101000200 +0000" channel="news.one">
+          <title lang="en">Morning news</title>
+          <title lang="ru">Утренние новости</title>
+          <desc lang="en">Live update</desc>
+          <desc lang="ru">Прямой эфир</desc>
+        </programme>
+      </tv>
+      """.trimIndent().byteInputStream(),
+    )
+
+    assertEquals("Morning news", programs.single().title)
+    assertEquals("Live update", programs.single().description)
+  }
+
+  @Test(expected = SAXException::class)
+  fun rejectsXmlCompatibleHtmlDocument() {
+    XmlTvParser().parse("<html><body>Service unavailable</body></html>".byteInputStream())
   }
 
   @Test

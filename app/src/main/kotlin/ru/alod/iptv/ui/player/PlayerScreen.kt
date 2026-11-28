@@ -57,7 +57,14 @@ fun PlayerScreen(
   modifier: Modifier = Modifier,
   viewModel: PlayerViewModel = run {
     val application = LocalContext.current.applicationContext as IptvApplication
-    viewModel { PlayerViewModel(application, application.container.repository, channelId) }
+    viewModel {
+      PlayerViewModel(
+        application,
+        application.container.repository,
+        channelId,
+        application.container.mediaItemFactory,
+      )
+    }
   },
 ) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -75,6 +82,9 @@ fun PlayerScreen(
       }
     }
     lifecycleOwner.lifecycle.addObserver(observer)
+    if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+      viewModel.resume()
+    }
     onDispose {
       lifecycleOwner.lifecycle.removeObserver(observer)
       viewModel.pause()

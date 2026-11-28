@@ -80,7 +80,8 @@ class NavigationTest {
   fun channelClick_afterBack_opensNewlySelectedChannel() {
     composeTestRule.setContent { MainNavigation() }
 
-    composeTestRule.onNodeWithText("First").assertIsDisplayed().performClick()
+    waitForDisplayedChannel("First")
+    composeTestRule.onNodeWithText("First").performClick()
     composeTestRule.onNodeWithText("First").assertDoesNotExist()
     composeTestRule.onRoot().performTouchInput { click(center) }
     composeTestRule.onNodeWithText("First").assertIsDisplayed()
@@ -97,7 +98,8 @@ class NavigationTest {
   fun playerControls_tapShowsUiAndTimeoutHidesIt() {
     composeTestRule.setContent { MainNavigation() }
 
-    composeTestRule.onNodeWithText("First").assertIsDisplayed().performClick()
+    waitForDisplayedChannel("First")
+    composeTestRule.onNodeWithText("First").performClick()
     composeTestRule.onNodeWithText("First").assertDoesNotExist()
     composeTestRule.waitUntil { !systemBarsVisible() }
     assertTrue("Stream was not requested", segmentRequested.await(10, TimeUnit.SECONDS))
@@ -110,6 +112,12 @@ class NavigationTest {
       composeTestRule.onAllNodesWithText("First").fetchSemanticsNodes().isEmpty()
     }
     composeTestRule.waitUntil { !systemBarsVisible() }
+  }
+
+  private fun waitForDisplayedChannel(name: String) {
+    composeTestRule.waitUntil(timeoutMillis = 30_000) {
+      runCatching { composeTestRule.onNodeWithText(name).assertIsDisplayed() }.isSuccess
+    }
   }
 
   private fun systemBarsVisible(): Boolean {

@@ -5,9 +5,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
-import androidx.media3.common.MediaItem
-import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.PlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -19,12 +18,24 @@ class PlayerViewModel(
   application: Application,
   private val repository: PlaylistRepository,
   private val channelId: Long,
+  private val mediaItemFactory: StreamMediaItemFactory,
 ) : AndroidViewModel(application) {
   private val _uiState = MutableStateFlow(PlayerUiState())
   val uiState: StateFlow<PlayerUiState> = _uiState
   private var exoPlayer: ExoPlayer? = null
+  private var isForeground = false
+  private var userWantsPlayback = true
+  private var isApplyingLifecycleState = false
 
   private val listener = object : Player.Listener {
+    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+      if (isForeground && !isApplyingLifecycleState &&
+        reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST
+      ) {
+        userWantsPlayback = playWhenReady
+      }
+    }
+
     override fun onPlaybackStateChanged(playbackState: Int) {
       _uiState.value = _uiState.value.copy(isBuffering = playbackState == Player.STATE_BUFFERING)
     }
@@ -46,22 +57,28 @@ class PlayerViewModel(
   }
 
   fun resume() {
-    if (_uiState.value.error == null) exoPlayer?.play()
+    isForeground = true
+    if (_uiState.value.error == null && userWantsPlayback) {
+      exoPlayer?.setPlayWhenReadyFromLifecycle(true)
+    }
   }
 
   fun pause() {
-    exoPlayer?.pause()
+    isForeground = false
+    exoPlayer?.setPlayWhenReadyFromLifecycle(false)
   }
 
   fun retry() {
     exoPlayer?.let { player ->
+      userWantsPlayback = true
       _uiState.value = _uiState.value.copy(error = null, isBuffering = true)
       player.prepare()
-      player.play()
+      player.setPlayWhenReadyFromLifecycle(isForeground)
     }
   }
 
-  private fun createPlayer(channel: Channel) {
+  private suspend fun createPlayer(channel: Channel) {
+    val mediaItem = mediaItemFactory.create(channel.streamUrl)
     exoPlayer?.release()
     val player = ExoPlayer.Builder(getApplication()).build().apply {
       setAudioAttributes(
@@ -73,12 +90,18 @@ class PlayerViewModel(
       )
       setHandleAudioBecomingNoisy(true)
       addListener(listener)
-      setMediaItem(MediaItem.fromUri(channel.streamUrl))
+      setMediaItem(mediaItem)
       prepare()
-      playWhenReady = true
+      setPlayWhenReadyFromLifecycle(isForeground && userWantsPlayback)
     }
     exoPlayer = player
     _uiState.value = PlayerUiState(channel = channel, player = player, isLoading = false, isBuffering = true)
+  }
+
+  private fun ExoPlayer.setPlayWhenReadyFromLifecycle(playWhenReady: Boolean) {
+    isApplyingLifecycleState = true
+    this.playWhenReady = playWhenReady
+    isApplyingLifecycleState = false
   }
 
   private fun PlaybackException.toPlayerError(): PlayerError = when (errorCode) {

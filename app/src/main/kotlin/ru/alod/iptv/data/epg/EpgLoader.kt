@@ -1,7 +1,6 @@
 package ru.alod.iptv.data.epg
 
-import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
+import java.io.BufferedInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.net.SocketTimeoutException
@@ -27,13 +26,12 @@ class EpgLoader(
       client.newCall(request).execute().use { response ->
         if (!response.isSuccessful) throw PlaylistImportException(ImportError.HTTP)
         val body = response.body ?: throw PlaylistImportException(ImportError.EMPTY)
-        val compressed = body.byteStream().readLimited(MAXIMUM_COMPRESSED_BYTES)
-        val content = if (compressed.isGzip()) {
-          GZIPInputStream(ByteArrayInputStream(compressed)).use { it.readLimited(MAXIMUM_XML_BYTES) }
-        } else {
-          compressed
+        BufferedInputStream(LimitedInputStream(body.byteStream(), MAXIMUM_COMPRESSED_BYTES)).use { compressed ->
+          val content = if (compressed.isGzip()) GZIPInputStream(compressed) else compressed
+          content.use {
+            parser.parse(LimitedInputStream(content, MAXIMUM_XML_BYTES))
+          }
         }
-        parser.parse(ByteArrayInputStream(content))
       }
     } catch (exception: PlaylistImportException) {
       throw exception
@@ -46,25 +44,44 @@ class EpgLoader(
     }
   }
 
-  private fun ByteArray.isGzip(): Boolean =
-    size >= 2 && this[0] == 0x1f.toByte() && this[1] == 0x8b.toByte()
-
-  private fun InputStream.readLimited(limit: Int): ByteArray {
-    val output = ByteArrayOutputStream()
-    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-    var total = 0
-    while (true) {
-      val count = read(buffer)
-      if (count < 0) break
-      total += count
-      if (total > limit) throw PlaylistImportException(ImportError.TOO_LARGE)
-      output.write(buffer, 0, count)
-    }
-    return output.toByteArray()
+  private fun InputStream.isGzip(): Boolean {
+    mark(2)
+    val first = read()
+    val second = read()
+    reset()
+    return first == 0x1f && second == 0x8b
   }
 
   private companion object {
     const val MAXIMUM_COMPRESSED_BYTES = 50 * 1024 * 1024
     const val MAXIMUM_XML_BYTES = 100 * 1024 * 1024
   }
+}
+
+private class LimitedInputStream(
+  private val input: InputStream,
+  private val limit: Int,
+) : InputStream() {
+  private var total = 0
+
+  override fun read(): Int {
+    val value = input.read()
+    if (value >= 0) {
+      total++
+      if (total > limit) throw PlaylistImportException(ImportError.TOO_LARGE)
+    }
+    return value
+  }
+
+  override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+    if (length == 0) return 0
+    val count = input.read(buffer, offset, minOf(length, limit - total + 1))
+    if (count > 0) {
+      total += count
+      if (total > limit) throw PlaylistImportException(ImportError.TOO_LARGE)
+    }
+    return count
+  }
+
+  override fun close() = input.close()
 }

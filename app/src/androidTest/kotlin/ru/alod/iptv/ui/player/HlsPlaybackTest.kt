@@ -5,18 +5,22 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import okio.Buffer
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -36,9 +40,12 @@ class HlsPlaybackTest {
       .open("hls/segment.ts").use { it.readBytes() }
     server.dispatcher = object : Dispatcher() {
       override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
-        "/live.m3u8" -> MockResponse()
+        "/live.m3u8", "/live" -> MockResponse()
           .setHeader("Content-Type", "application/vnd.apple.mpegurl")
           .setBody(hlsManifest())
+        "/manifest" -> MockResponse()
+          .setHeader("Content-Type", "application/dash+xml")
+          .setBody("<MPD></MPD>")
         "/segment.ts" -> MockResponse()
           .setHeader("Content-Type", "video/mp2t")
           .setBody(Buffer().write(segment))
@@ -59,10 +66,32 @@ class HlsPlaybackTest {
 
   @Test
   fun localHlsStream_reachesReadyState() {
+    assertStreamReady(MediaItem.fromUri(server.url("/live.m3u8").toString()))
+  }
+
+  @Test
+  fun extensionlessHlsStream_reachesReadyState() {
+    val mediaItem = runBlocking {
+      StreamMediaItemFactory(OkHttpClient()).create(server.url("/live").toString())
+    }
+
+    assertEquals(MimeTypes.APPLICATION_M3U8, mediaItem.localConfiguration?.mimeType)
+    assertStreamReady(mediaItem)
+  }
+
+  @Test
+  fun extensionlessDashStream_setsDashMimeType() {
+    val mediaItem = runBlocking {
+      StreamMediaItemFactory(OkHttpClient()).create(server.url("/manifest").toString())
+    }
+
+    assertEquals(MimeTypes.APPLICATION_MPD, mediaItem.localConfiguration?.mimeType)
+  }
+
+  private fun assertStreamReady(mediaItem: MediaItem) {
     val ready = CountDownLatch(1)
     val playbackError = AtomicReference<PlaybackException>()
     val context = ApplicationProvider.getApplicationContext<Context>()
-    val mediaUrl = server.url("/live.m3u8").toString()
 
     InstrumentationRegistry.getInstrumentation().runOnMainSync {
       player = ExoPlayer.Builder(context).build().apply {
@@ -76,7 +105,7 @@ class HlsPlaybackTest {
             ready.countDown()
           }
         })
-        setMediaItem(MediaItem.fromUri(mediaUrl))
+        setMediaItem(mediaItem)
         prepare()
       }
     }

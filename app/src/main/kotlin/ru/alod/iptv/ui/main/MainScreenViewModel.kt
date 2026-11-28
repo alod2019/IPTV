@@ -47,7 +47,13 @@ class MainScreenViewModel(
   }
 
   fun toggleFavorites() {
-    _uiState.value = content().let { it.copy(favoritesOnly = !it.favoritesOnly) }
+    _uiState.value = content().let {
+      val favoritesOnly = !it.favoritesOnly
+      it.copy(
+        favoritesOnly = favoritesOnly,
+        selectedGroup = if (favoritesOnly) null else it.selectedGroup,
+      )
+    }
   }
 
   fun importUrl(name: String, url: String) = runImport {

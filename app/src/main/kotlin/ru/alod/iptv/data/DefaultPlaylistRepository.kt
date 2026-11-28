@@ -3,12 +3,15 @@ package ru.alod.iptv.data
 import androidx.room.withTransaction
 import java.io.StringReader
 import java.net.URI
+import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import ru.alod.iptv.data.epg.EpgLoader
 import ru.alod.iptv.data.epg.ParsedEpgProgram
 import ru.alod.iptv.data.local.ChannelEntity
@@ -16,6 +19,7 @@ import ru.alod.iptv.data.local.IptvDatabase
 import ru.alod.iptv.data.local.PlaylistEntity
 import ru.alod.iptv.data.local.ProgramEntity
 import ru.alod.iptv.data.m3u.M3uParser
+import ru.alod.iptv.data.m3u.ParsedChannel
 import ru.alod.iptv.data.m3u.ParsedPlaylist
 import ru.alod.iptv.data.source.PlaylistSourceLoader
 import ru.alod.iptv.domain.model.Channel
@@ -58,7 +62,7 @@ class DefaultPlaylistRepository(
     url: String,
     confirmEpg: suspend () -> Boolean,
   ): ImportResult {
-    val parsed = parser.parse(StringReader(sourceLoader.loadUrl(url)))
+    val parsed = parsePlaylist(sourceLoader.loadUrl(url))
     val epg = loadEpg(url, parsed.epgUrl, parsed.epgUrl != null && confirmEpg())
     return createPlaylist(name, PlaylistSource.URL, url.trim(), parsed, epg)
   }
@@ -68,7 +72,7 @@ class DefaultPlaylistRepository(
     uri: String,
     confirmEpg: suspend () -> Boolean,
   ): ImportResult {
-    val parsed = parser.parse(StringReader(sourceLoader.loadFile(uri)))
+    val parsed = parsePlaylist(sourceLoader.loadFile(uri))
     val epg = loadEpg(uri, parsed.epgUrl, parsed.epgUrl != null && confirmEpg())
     return createPlaylist(name, PlaylistSource.FILE, uri, parsed, epg)
   }
@@ -80,7 +84,7 @@ class DefaultPlaylistRepository(
       PlaylistSource.FILE.name -> sourceLoader.loadFile(playlist.location)
       else -> throw PlaylistImportException(ImportError.INVALID_FORMAT)
     }
-    val parsed = parser.parse(StringReader(text))
+    val parsed = parsePlaylist(text)
     val epg = loadEpg(playlist.location, parsed.epgUrl ?: playlist.epgUrl, playlist.epgEnabled)
     return replaceChannels(playlist, parsed, epg)
   }
@@ -94,6 +98,10 @@ class DefaultPlaylistRepository(
     dao.setLastChannel(playlistId, channelId)
 
   override suspend fun getChannel(channelId: Long): Channel? = dao.channel(channelId)?.let { toChannel(it) }
+
+  private suspend fun parsePlaylist(text: String): ParsedPlaylist = withContext(Dispatchers.Default) {
+    parser.parse(StringReader(text))
+  }
 
   private suspend fun loadEpg(playlistLocation: String, rawUrl: String?, enabled: Boolean): EpgLoadResult {
     val url = if (enabled) resolveEpgUrl(playlistLocation, rawUrl) else null
@@ -158,9 +166,10 @@ class DefaultPlaylistRepository(
   ): ImportResult {
     requireNotEmpty(parsed)
     return database.withTransaction {
+      val current = dao.playlist(playlist.id) ?: throw PlaylistImportException(ImportError.FILE_ACCESS)
       val previous = dao.channels(playlist.id)
       val favorites = previous.filter { it.isFavorite }.mapTo(mutableSetOf()) { it.stableKey }
-      val lastStableKey = previous.firstOrNull { it.id == playlist.lastChannelId }?.stableKey
+      val lastStableKey = previous.firstOrNull { it.id == current.lastChannelId }?.stableKey
       dao.deleteChannels(playlist.id)
       val entities = parsed.toEntities(playlist.id, favorites)
       val ids = dao.insertChannels(entities)
@@ -171,7 +180,7 @@ class DefaultPlaylistRepository(
       }
       dao.updateAfterImport(
         playlistId = playlist.id,
-        name = playlist.name,
+        name = current.name,
         updatedAt = clock(),
         skippedChannels = parsed.skippedChannels,
         lastChannelId = lastChannelId,
@@ -179,7 +188,7 @@ class DefaultPlaylistRepository(
         epgEnabled = epg.url != null,
         epgUpdatedAt = when {
           epg.url == null -> null
-          epg.failed -> playlist.epgUpdatedAt
+          epg.failed -> current.epgUpdatedAt
           else -> clock()
         },
       )
@@ -213,12 +222,21 @@ class DefaultPlaylistRepository(
     playlistId: Long,
     favorites: Set<String> = emptySet(),
   ): List<ChannelEntity> {
+    val baseKeys = channels.map { channel ->
+      channel.tvgId?.let { "tvg:$it" } ?: "url:${channel.streamUrl.trim()}"
+    }
+    val duplicateBaseKeys = baseKeys.groupingBy { it }.eachCount().filterValues { it > 1 }.keys
     val occurrences = mutableMapOf<String, Int>()
-    return channels.map { channel ->
-      val baseKey = channel.tvgId?.let { "tvg:$it" } ?: "url:${channel.streamUrl.trim()}"
-      val occurrence = (occurrences[baseKey] ?: 0) + 1
-      occurrences[baseKey] = occurrence
-      val stableKey = if (occurrence == 1) baseKey else "$baseKey#$occurrence"
+    return channels.mapIndexed { index, channel ->
+      val baseKey = baseKeys[index]
+      val identityKey = if (baseKey in duplicateBaseKeys) {
+        "duplicate:${channel.duplicateKey()}"
+      } else {
+        baseKey
+      }
+      val occurrence = (occurrences[identityKey] ?: 0) + 1
+      occurrences[identityKey] = occurrence
+      val stableKey = if (occurrence == 1) identityKey else "$identityKey#$occurrence"
       ChannelEntity(
         playlistId = playlistId,
         stableKey = stableKey,
@@ -229,6 +247,18 @@ class DefaultPlaylistRepository(
         tvgId = channel.tvgId,
         isFavorite = stableKey in favorites,
       )
+    }
+  }
+
+  private fun ParsedChannel.duplicateKey(): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    listOf(tvgId, streamUrl.trim(), name, groupName).forEach { value ->
+      digest.update((value?.length?.toString() ?: "-1").toByteArray(Charsets.UTF_8))
+      digest.update(':'.code.toByte())
+      value?.let { digest.update(it.toByteArray(Charsets.UTF_8)) }
+    }
+    return digest.digest().joinToString("") { byte ->
+      byte.toInt().and(0xff).toString(16).padStart(2, '0')
     }
   }
 

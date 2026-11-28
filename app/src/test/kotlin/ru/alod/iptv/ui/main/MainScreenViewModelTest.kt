@@ -12,6 +12,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -62,6 +63,18 @@ class MainScreenViewModelTest {
     viewModel.toggleFavorites()
     viewModel.selectGroup("Movies")
     assertEquals(listOf("Film"), content(viewModel).visibleChannels.map(Channel::name))
+  }
+
+  @Test
+  fun favorites_clearSelectedGroupFilter() = runTest {
+    val viewModel = MainScreenViewModel(FakePlaylistRepository())
+    viewModel.selectGroup("Movies")
+
+    viewModel.toggleFavorites()
+
+    val state = content(viewModel)
+    assertNull(state.selectedGroup)
+    assertEquals(listOf("News"), state.visibleChannels.map(Channel::name))
   }
 
   @Test

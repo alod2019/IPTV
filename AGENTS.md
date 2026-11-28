@@ -25,16 +25,16 @@ Versions belong in `gradle/libs.versions.toml`. Repositories are centralized in 
 
 Production code is under `app/src/main/kotlin/ru/alod/iptv/`:
 
-- `AppContainer.kt` constructs OkHttp, Room, the source loader, parser, and repository. `IptvApplication.kt` exposes the container.
+- `AppContainer.kt` constructs OkHttp, Room, the source loader, parser, repository, and stream media item factory. `IptvApplication.kt` exposes the container and allows instrumented tests to substitute an in-memory database.
 - `domain/model/` contains playlist/channel models and typed import errors.
 - `domain/repository/PlaylistRepository.kt` defines the data contract used by ViewModels and test fakes.
 - `data/m3u/M3uParser.kt` parses `#EXTINF`, `tvg-id`, `tvg-name`, `tvg-logo`, `group-title`, `#EXTGRP`, HTTP(S) channel URLs, and EPG header attributes `url-tvg`, `x-tvg-url`, `tvg-url`. Unknown directives are ignored and malformed entries are counted rather than failing the whole import.
-- `data/epg/` downloads XMLTV/XMLTV.gz with size limits and parses programs using SAX with external entities disabled.
+- `data/epg/` downloads XMLTV/XMLTV.gz with streaming size limits and parses programs using SAX with external entities disabled. Non-XMLTV root elements are rejected, and the first non-empty title and description are retained for multilingual programs.
 - `data/source/` loads URL/file sources with limits and typed errors. `PlaylistDecoder` supports UTF-8/BOM and Windows-1251 fallback. Maximum playlist size is 10 MiB.
 - `data/local/` contains Room entities, DAO, and database. Only the current schema (version 1, including EPG settings and `programs`) is exported to `app/schemas/`. No migrations or destructive fallback are configured for the first publication.
-- `data/DefaultPlaylistRepository.kt` imports and transactionally refreshes playlists. Initial imports request EPG confirmation only when the parsed source declares EPG, without loading the playlist twice. Failed refreshes retain cached channels; favorites and last channel are restored by stable keys. EPG failures do not cancel channel import or delete cached programs. Programs map to channels by `tvg-id`; SQL selects only the current and next program for each channel, and these values refresh every minute without loading the full guide.
+- `data/DefaultPlaylistRepository.kt` imports and transactionally refreshes playlists. M3U parsing runs on `Dispatchers.Default`. Initial imports request EPG confirmation only when the parsed source declares EPG, without loading the playlist twice. Failed refreshes retain cached channels; favorites and last channel are restored by stable, duplicate-safe keys, with the last selection read inside the refresh transaction. EPG failures do not cancel channel import or delete cached programs. Programs map to channels by `tvg-id`; SQL selects only the current and next program for each channel, and these values refresh every minute without loading the full guide.
 - `ui/main/` contains the playlist/channel screen and its ViewModel. The UI supports multiple saved playlists, groups, search, favorites, import with an EPG confirmation dialog when EPG is present, refresh, deletion, and current/next program labels.
-- `ui/player/` owns ExoPlayer lifecycle and playback UI. The ViewModel retains the player across configuration changes, pauses on stop, and releases it when cleared. The player opens in immersive fullscreen; the application bar and system bars follow Media3 controller visibility on taps and automatic hiding.
+- `ui/player/` owns ExoPlayer lifecycle and playback UI. The ViewModel retains the player across configuration changes, keeps foreground state separate from the user's playback intent, pauses on stop, and releases it when cleared. HLS and DASH MIME types are inferred from URL extensions or extensionless responses before creating the media item. The player opens in immersive fullscreen; the application bar and system bars follow Media3 controller visibility on taps and automatic hiding.
 - `Navigation.kt` registers both routes; `NavigationKeys.kt` defines their serializable keys.
 - `ui/theme/` contains the Material 3 theme. Dynamic color remains available but disabled by default.
 
@@ -65,7 +65,7 @@ Debug APK output: `app/build/outputs/apk/debug/app-debug.apk`. Devices must run 
 
 ## Testing
 
-Local JVM tests cover M3U/EPG metadata parsing, XMLTV dates and gzip loading, character decoding, ViewModel state, search/filtering, and import errors. Instrumented tests cover Compose interactions and EPG choices, current/next labels and the program-start boundary, limited SQL program selection, transactional playlist and EPG refresh with `MockWebServer`, and real ExoPlayer readiness using a local HLS server and the small fixture `app/src/androidTest/assets/hls/segment.ts`.
+Local JVM tests cover M3U/EPG metadata parsing, XMLTV dates, multilingual fields, invalid root elements and gzip loading, character decoding, ViewModel state, search/filtering, and import errors. Instrumented tests use a custom test `Application` with an in-memory database instead of the production database. They cover Compose interactions and EPG choices, current/next labels and the program-start boundary, limited SQL program selection, transactional playlist and EPG refresh with `MockWebServer`, stable channel identity and refresh races, real ExoPlayer lifecycle races, and playback readiness using a local HLS server and the small fixture `app/src/androidTest/assets/hls/segment.ts`.
 
 ```bash
 ./gradlew :app:testDebugUnitTest
@@ -80,14 +80,14 @@ Local JVM tests cover M3U/EPG metadata parsing, XMLTV dates and gzip loading, ch
 
 - The manifest requests `INTERNET` and `ACCESS_NETWORK_STATE`; local files use Storage Access Framework and persistable read grants, with no broad storage permission.
 - `usesCleartextTraffic="true"` is intentional because many user-provided IPTV sources still use HTTP. HTTPS is preferred. No application credentials are collected.
-- Playlist, stream, and enabled EPG URLs, including possible provider tokens, are stored locally in Room to support refresh and playback. `allowBackup` remains enabled.
+- Playlist, stream, and enabled EPG URLs, including possible provider tokens, are stored locally in Room to support refresh and playback. `allowBackup` remains enabled, but `iptv.db` and its journal/WAL files are excluded from cloud backup and device-to-device transfer.
 - Only user-provided playlists are supported; no channel list is bundled.
 - Release obfuscation is not configured. Release APKs are signed with the standard debug key and are not suitable for production distribution.
 
 ## Verification status and limitations
 
-- `./gradlew :app:testDebugUnitTest` passes: 20 tests, including conditional EPG confirmation state.
-- `./gradlew :app:connectedDebugAndroidTest` passes on `Pixel_10_Pro` emulator: 14 tests, including real local HLS playback, synchronized player controls and system bars with automatic hiding, EPG confirmation choices, limited current/next SQL selection at a program-start boundary, confirmation suppression when EPG is absent, opening a different channel after returning from the player, and preserving M3U channel order after import and refresh.
+- `./gradlew :app:testDebugUnitTest` passes: 23 tests, including conditional EPG confirmation state, multilingual XMLTV fields, and the favorites/group filter interaction.
+- `./gradlew :app:connectedDebugAndroidTest` passes on `Pixel_10_Pro` emulator: 22 tests, including real local and extensionless HLS playback, player lifecycle races and preserved user pause, synchronized player controls and system bars with automatic hiding, EPG confirmation choices and HTML-response cache preservation, duplicate channel identity, last-channel selection during refresh, limited current/next SQL selection, navigation after returning from the player, and preserved M3U channel order.
 - `./gradlew :app:lintDebug`, `assembleDebug`, and `assembleRelease` pass.
 - Manual emulator verification covered URL import, Storage Access Framework file import, search, favorites, process-restart persistence, actual video rendering, landscape configuration change, and background/resume. Additional EPG verification used local M3U and XMLTV.gz files: enabled import displayed current/next programs, while ignored import made no EPG request.
 - Release output is `app/build/outputs/apk/release/app-release.apk`; debug output is `app/build/outputs/apk/debug/app-debug.apk`.
