@@ -286,6 +286,87 @@ class DefaultPlaylistRepositoryTest {
     )
   }
 
+  @Test
+  fun externalEpgSources_mergePerPlaylistAndSurviveRefresh() = runBlocking {
+    val epgRepository = createEpgRepository()
+    server.enqueue(MockResponse().setBody(playlist("News", "Movies")))
+    val first = epgRepository.importUrl("First", server.url("/first.m3u").toString())
+    server.enqueue(MockResponse().setBody(playlist("Other")))
+    val second = epgRepository.importUrl("Second", server.url("/second.m3u").toString())
+    val newsGuide = server.url("/news.xml").toString()
+    val moviesGuide = server.url("/movies.xml").toString()
+
+    server.enqueue(MockResponse().setBody(guide("News", "Morning")))
+    epgRepository.addEpgSource(first.playlistId, newsGuide)
+    server.enqueue(MockResponse().setBody(guide("News", "Morning")))
+    server.enqueue(MockResponse().setBody(guide("Movies", "Film")))
+    epgRepository.addEpgSource(first.playlistId, moviesGuide)
+
+    val playlists = epgRepository.observePlaylists().first()
+    assertEquals(
+      listOf(newsGuide, moviesGuide),
+      playlists.single { it.id == first.playlistId }.epgSources.map { it.url },
+    )
+    assertTrue(playlists.single { it.id == second.playlistId }.epgSources.isEmpty())
+    assertEquals(
+      mapOf("News" to "Morning", "Movies" to "Film"),
+      epgRepository.observeChannels(first.playlistId).first().associate { it.name to it.currentProgram?.title },
+    )
+
+    server.enqueue(MockResponse().setBody(playlist("News", "Movies")))
+    server.enqueue(MockResponse().setBody(guide("News", "Morning")))
+    server.enqueue(MockResponse().setBody(guide("Movies", "Film")))
+    epgRepository.refresh(first.playlistId)
+
+    assertEquals(2, epgRepository.observePlaylists().first().single { it.id == first.playlistId }.epgSources.size)
+    val newsSource = epgRepository.observePlaylists().first()
+      .single { it.id == first.playlistId }.epgSources.single { it.url == newsGuide }
+    server.enqueue(MockResponse().setBody(guide("Movies", "Film")))
+    epgRepository.deleteEpgSource(newsSource.id)
+
+    val channels = epgRepository.observeChannels(first.playlistId).first()
+    assertEquals(null, channels.single { it.name == "News" }.currentProgram)
+    assertEquals("Film", channels.single { it.name == "Movies" }.currentProgram?.title)
+  }
+
+  @Test
+  fun externalEpgFailure_preservesCachedProgramsAndSavesSource() = runBlocking {
+    val epgRepository = createEpgRepository()
+    server.enqueue(MockResponse().setBody(playlist("News")))
+    val imported = epgRepository.importUrl("Test", server.url("/list.m3u").toString())
+    val goodGuide = server.url("/good.xml").toString()
+    server.enqueue(MockResponse().setBody(guide("News", "Morning")))
+    epgRepository.addEpgSource(imported.playlistId, goodGuide)
+    server.enqueue(MockResponse().setBody(guide("News", "Morning")))
+    server.enqueue(MockResponse().setResponseCode(500))
+
+    val result = epgRepository.addEpgSource(imported.playlistId, server.url("/bad.xml").toString())
+
+    assertTrue(result.epgError)
+    assertEquals(2, epgRepository.observePlaylists().first().single().epgSources.size)
+    assertEquals(
+      "Morning",
+      epgRepository.observeChannels(imported.playlistId).first().single().currentProgram?.title,
+    )
+  }
+
+  private fun createEpgRepository(): DefaultPlaylistRepository = DefaultPlaylistRepository(
+    database,
+    PlaylistSourceLoader(
+      OkHttpClient(),
+      ApplicationProvider.getApplicationContext<android.content.Context>().contentResolver,
+    ),
+    M3uParser(),
+    clock = { 60_000L },
+    epgLoader = ru.alod.iptv.data.epg.EpgLoader(OkHttpClient(), ru.alod.iptv.data.epg.XmlTvParser()),
+  )
+
+  private fun guide(channelId: String, title: String): String = """
+    <tv>
+      <programme start="19700101000000 +0000" stop="19700101000200 +0000" channel="$channelId"><title>$title</title></programme>
+    </tv>
+  """.trimIndent()
+
   private fun duplicatePlaylist(vararg names: String): String = buildString {
     append("#EXTM3U\n")
     names.forEach { name ->

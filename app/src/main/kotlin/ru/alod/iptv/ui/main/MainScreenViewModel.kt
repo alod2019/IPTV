@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 import ru.alod.iptv.domain.model.Channel
+import ru.alod.iptv.domain.model.EpgSource
 import ru.alod.iptv.domain.model.ImportError
 import ru.alod.iptv.domain.model.ImportResult
 import ru.alod.iptv.domain.model.Playlist
@@ -81,6 +82,15 @@ class MainScreenViewModel(
   fun refresh() {
     val playlistId = content().selectedPlaylistId ?: return
     runImport { repository.refresh(playlistId) }
+  }
+
+  fun addEpgSource(url: String) {
+    val playlistId = content().selectedPlaylistId ?: return
+    runImport { repository.addEpgSource(playlistId, url) }
+  }
+
+  fun deleteEpgSource(source: EpgSource) {
+    runImport { repository.deleteEpgSource(source.id) }
   }
 
   fun deleteSelectedPlaylist() {

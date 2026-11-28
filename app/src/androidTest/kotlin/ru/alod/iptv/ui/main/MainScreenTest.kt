@@ -4,6 +4,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -12,6 +13,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import ru.alod.iptv.domain.model.Channel
+import ru.alod.iptv.domain.model.EpgSource
 import ru.alod.iptv.domain.model.Playlist
 import ru.alod.iptv.domain.model.PlaylistSource
 
@@ -107,6 +109,34 @@ class MainScreenTest {
 
     assertEquals(false, useEpg)
   }
+
+  @Test
+  fun epgSourcesDialog_addsAndDeletesSources() {
+    val source = EpgSource(1, 1, "https://example.com/guide.xml")
+    var addedUrl: String? = null
+    var deletedSource: EpgSource? = null
+    composeTestRule.setContent {
+      TestMainScreen(
+        state = MainScreenUiState.Content(
+          playlists = listOf(
+            Playlist(1, "Test", PlaylistSource.URL, "", null, 0, null, epgSources = listOf(source)),
+          ),
+          selectedPlaylistId = 1,
+        ),
+        onAddEpgSource = { addedUrl = it },
+        onDeleteEpgSource = { deletedSource = it },
+      )
+    }
+
+    composeTestRule.onNodeWithContentDescription("Внешние источники EPG").performClick()
+    composeTestRule.onNodeWithText(source.url).assertIsDisplayed()
+    composeTestRule.onNodeWithText("URL XMLTV/XMLTV.gz").performTextInput("https://example.com/other.xml")
+    composeTestRule.onNodeWithText("Добавить источник").performClick()
+    composeTestRule.onNodeWithContentDescription("Удалить источник EPG ${source.url}").performClick()
+
+    assertEquals("https://example.com/other.xml", addedUrl)
+    assertEquals(source, deletedSource)
+  }
 }
 
 @androidx.compose.runtime.Composable
@@ -127,6 +157,8 @@ private fun TestMainScreen(
   onChannelClick: (Channel) -> Unit = {},
   onImportUrl: (String, String) -> Unit = { _, _ -> },
   onEpgConfirmation: (Boolean) -> Unit = {},
+  onAddEpgSource: (String) -> Unit = {},
+  onDeleteEpgSource: (EpgSource) -> Unit = {},
 ) {
   MainScreenContent(
     state = state,
@@ -138,6 +170,8 @@ private fun TestMainScreen(
     onImportFile = { _, _ -> },
     onEpgConfirmation = onEpgConfirmation,
     onRefresh = {},
+    onAddEpgSource = onAddEpgSource,
+    onDeleteEpgSource = onDeleteEpgSource,
     onDeletePlaylist = {},
     onFavoriteToggle = {},
     onChannelClick = onChannelClick,

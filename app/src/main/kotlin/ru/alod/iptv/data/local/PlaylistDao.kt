@@ -4,12 +4,14 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface PlaylistDao {
+  @Transaction
   @Query("SELECT * FROM playlists ORDER BY id")
-  fun observePlaylists(): Flow<List<PlaylistEntity>>
+  fun observePlaylists(): Flow<List<PlaylistWithEpgSources>>
 
   @Query("SELECT * FROM channels WHERE playlistId = :playlistId ORDER BY id")
   fun observeChannels(playlistId: Long): Flow<List<ChannelEntity>>
@@ -57,8 +59,20 @@ interface PlaylistDao {
   @Query("SELECT * FROM channels WHERE id = :channelId")
   suspend fun channel(channelId: Long): ChannelEntity?
 
+  @Query("SELECT * FROM epg_sources WHERE playlistId = :playlistId ORDER BY id")
+  suspend fun epgSources(playlistId: Long): List<EpgSourceEntity>
+
+  @Query("SELECT * FROM epg_sources WHERE id = :sourceId")
+  suspend fun epgSource(sourceId: Long): EpgSourceEntity?
+
   @Insert
   suspend fun insertPlaylist(playlist: PlaylistEntity): Long
+
+  @Insert(onConflict = OnConflictStrategy.IGNORE)
+  suspend fun insertEpgSource(source: EpgSourceEntity): Long
+
+  @Query("DELETE FROM epg_sources WHERE id = :sourceId")
+  suspend fun deleteEpgSource(sourceId: Long)
 
   @Insert(onConflict = OnConflictStrategy.ABORT)
   suspend fun insertChannels(channels: List<ChannelEntity>): List<Long>
@@ -90,6 +104,9 @@ interface PlaylistDao {
     epgEnabled: Boolean,
     epgUpdatedAt: Long?,
   )
+
+  @Query("UPDATE playlists SET epgUpdatedAt = :epgUpdatedAt WHERE id = :playlistId")
+  suspend fun updateEpgUpdatedAt(playlistId: Long, epgUpdatedAt: Long?)
 
   @Query("UPDATE channels SET isFavorite = :isFavorite WHERE id = :channelId")
   suspend fun setFavorite(channelId: Long, isFavorite: Boolean)

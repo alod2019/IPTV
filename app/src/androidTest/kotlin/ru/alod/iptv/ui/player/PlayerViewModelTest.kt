@@ -178,6 +178,10 @@ private class DelayedRepository(
 
   override suspend fun refresh(playlistId: Long): ImportResult = throw UnsupportedOperationException()
 
+  override suspend fun addEpgSource(playlistId: Long, url: String): ImportResult = throw UnsupportedOperationException()
+
+  override suspend fun deleteEpgSource(sourceId: Long): ImportResult = throw UnsupportedOperationException()
+
   override suspend fun deletePlaylist(playlistId: Long) = Unit
 
   override suspend fun setFavorite(channelId: Long, isFavorite: Boolean) = Unit

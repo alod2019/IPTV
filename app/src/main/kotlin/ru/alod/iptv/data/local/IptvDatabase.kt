@@ -6,7 +6,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 
 @Database(
-  entities = [PlaylistEntity::class, ChannelEntity::class, ProgramEntity::class],
+  entities = [PlaylistEntity::class, ChannelEntity::class, ProgramEntity::class, EpgSourceEntity::class],
   version = 1,
   exportSchema = true,
 )

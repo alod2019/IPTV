@@ -17,6 +17,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import ru.alod.iptv.domain.model.Channel
+import ru.alod.iptv.domain.model.EpgSource
 import ru.alod.iptv.domain.model.ImportError
 import ru.alod.iptv.domain.model.ImportResult
 import ru.alod.iptv.domain.model.Playlist
@@ -146,6 +147,23 @@ class MainScreenViewModelTest {
   }
 
   @Test
+  fun epgSourceChanges_useSelectedPlaylist() = runTest {
+    val repository = FakePlaylistRepository()
+    val viewModel = MainScreenViewModel(repository)
+
+    viewModel.addEpgSource("https://example.com/guide.xml")
+
+    assertEquals(1L to "https://example.com/guide.xml", repository.addedEpgSource)
+    val source = content(viewModel).selectedPlaylist?.epgSources?.single()
+    assertEquals("https://example.com/guide.xml", source?.url)
+
+    viewModel.deleteEpgSource(requireNotNull(source))
+
+    assertEquals(source.id, repository.deletedEpgSourceId)
+    assertTrue(content(viewModel).selectedPlaylist?.epgSources?.isEmpty() == true)
+  }
+
+  @Test
   fun deletingSelectedPlaylist_usesRepository() = runTest {
     val repository = FakePlaylistRepository()
     val viewModel = MainScreenViewModel(repository)
@@ -172,6 +190,8 @@ private class FakePlaylistRepository(
   )
   var importError: Throwable? = null
   var deletedPlaylistId: Long? = null
+  var addedEpgSource: Pair<Long, String>? = null
+  var deletedEpgSourceId: Long? = null
   var epgAvailable: Boolean = false
   var epgConfirmationRequests: Int = 0
   var confirmedEpg: Boolean? = null
@@ -194,6 +214,26 @@ private class FakePlaylistRepository(
   ): ImportResult = importResult(confirmEpg)
 
   override suspend fun refresh(playlistId: Long): ImportResult = importResult()
+
+  override suspend fun addEpgSource(playlistId: Long, url: String): ImportResult {
+    addedEpgSource = playlistId to url
+    playlistsFlow.value = playlistsFlow.value.map { playlist ->
+      if (playlist.id == playlistId) {
+        playlist.copy(epgSources = playlist.epgSources + EpgSource(10, playlistId, url))
+      } else {
+        playlist
+      }
+    }
+    return ImportResult(playlistId, 0, 0)
+  }
+
+  override suspend fun deleteEpgSource(sourceId: Long): ImportResult {
+    deletedEpgSourceId = sourceId
+    playlistsFlow.value = playlistsFlow.value.map { playlist ->
+      playlist.copy(epgSources = playlist.epgSources.filterNot { it.id == sourceId })
+    }
+    return ImportResult(1, 0, 0)
+  }
 
   override suspend fun deletePlaylist(playlistId: Long) {
     deletedPlaylistId = playlistId

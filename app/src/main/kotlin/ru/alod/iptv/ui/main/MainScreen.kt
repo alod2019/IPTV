@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -20,6 +21,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material3.AlertDialog
@@ -59,6 +61,7 @@ import coil3.compose.SubcomposeAsyncImage
 import ru.alod.iptv.IptvApplication
 import ru.alod.iptv.R
 import ru.alod.iptv.domain.model.Channel
+import ru.alod.iptv.domain.model.EpgSource
 import ru.alod.iptv.domain.model.ImportError
 import ru.alod.iptv.domain.model.Playlist
 import ru.alod.iptv.domain.model.PlaylistSource
@@ -87,6 +90,8 @@ fun MainScreen(
       onImportFile = viewModel::importFile,
       onEpgConfirmation = viewModel::resolveEpgConfirmation,
       onRefresh = viewModel::refresh,
+      onAddEpgSource = viewModel::addEpgSource,
+      onDeleteEpgSource = viewModel::deleteEpgSource,
       onDeletePlaylist = viewModel::deleteSelectedPlaylist,
       onFavoriteToggle = viewModel::setFavorite,
       onChannelClick = { channel ->
@@ -112,6 +117,8 @@ internal fun MainScreenContent(
   onImportFile: (String, String) -> Unit,
   onEpgConfirmation: (Boolean) -> Unit,
   onRefresh: () -> Unit,
+  onAddEpgSource: (String) -> Unit,
+  onDeleteEpgSource: (EpgSource) -> Unit,
   onDeletePlaylist: () -> Unit,
   onFavoriteToggle: (Channel) -> Unit,
   onChannelClick: (Channel) -> Unit,
@@ -120,6 +127,7 @@ internal fun MainScreenContent(
   modifier: Modifier = Modifier,
 ) {
   var showAddDialog by rememberSaveable { mutableStateOf(false) }
+  var showEpgSourcesDialog by rememberSaveable { mutableStateOf(false) }
   var showDeleteDialog by rememberSaveable { mutableStateOf(false) }
   var pendingPlaylistName by rememberSaveable { mutableStateOf("") }
   val context = LocalContext.current
@@ -142,6 +150,9 @@ internal fun MainScreenContent(
             Icon(Icons.Default.Add, contentDescription = stringResource(R.string.add_playlist))
           }
           if (state.selectedPlaylist != null) {
+            IconButton(onClick = { showEpgSourcesDialog = true }) {
+              Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.epg_sources))
+            }
             IconButton(onClick = onRefresh, enabled = !state.isRefreshing) {
               Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.refresh))
             }
@@ -285,6 +296,17 @@ internal fun MainScreenContent(
       },
     )
   }
+  if (showEpgSourcesDialog) {
+    state.selectedPlaylist?.let { playlist ->
+      EpgSourcesDialog(
+        playlist = playlist,
+        isLoading = state.isRefreshing,
+        onDismiss = { showEpgSourcesDialog = false },
+        onAddSource = onAddEpgSource,
+        onDeleteSource = onDeleteEpgSource,
+      )
+    }
+  }
   if (showDeleteDialog) {
     AlertDialog(
       onDismissRequest = { showDeleteDialog = false },
@@ -412,6 +434,66 @@ private fun AddPlaylistDialog(
 }
 
 @Composable
+private fun EpgSourcesDialog(
+  playlist: Playlist,
+  isLoading: Boolean,
+  onDismiss: () -> Unit,
+  onAddSource: (String) -> Unit,
+  onDeleteSource: (EpgSource) -> Unit,
+) {
+  var url by rememberSaveable { mutableStateOf("") }
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text(stringResource(R.string.epg_sources)) },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(stringResource(R.string.epg_sources_hint, playlist.name))
+        if (playlist.epgSources.isEmpty()) {
+          Text(stringResource(R.string.no_epg_sources))
+        } else {
+          LazyColumn(modifier = Modifier.heightIn(max = 240.dp)) {
+            items(playlist.epgSources, key = EpgSource::id) { source ->
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                  text = source.url,
+                  modifier = Modifier.weight(1f),
+                  maxLines = 2,
+                  overflow = TextOverflow.Ellipsis,
+                )
+                IconButton(onClick = { onDeleteSource(source) }, enabled = !isLoading) {
+                  Icon(
+                    Icons.Default.Delete,
+                    contentDescription = stringResource(R.string.delete_epg_source, source.url),
+                  )
+                }
+              }
+            }
+          }
+        }
+        OutlinedTextField(
+          value = url,
+          onValueChange = { url = it },
+          singleLine = true,
+          label = { Text(stringResource(R.string.epg_source_url)) },
+        )
+        Button(
+          onClick = {
+            onAddSource(url)
+            url = ""
+          },
+          enabled = url.isNotBlank() && !isLoading,
+        ) {
+          Text(stringResource(R.string.add_epg_source))
+        }
+      }
+    },
+    confirmButton = {
+      TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) }
+    },
+  )
+}
+
+@Composable
 private fun EmptyContent(title: String, message: String, action: String? = null, onAction: (() -> Unit)? = null) {
   Column(
     modifier = Modifier.padding(32.dp),
@@ -472,6 +554,8 @@ private fun MainScreenPreview() {
       onImportFile = { _, _ -> },
       onEpgConfirmation = {},
       onRefresh = {},
+      onAddEpgSource = {},
+      onDeleteEpgSource = {},
       onDeletePlaylist = {},
       onFavoriteToggle = {},
       onChannelClick = {},

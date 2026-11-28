@@ -24,6 +24,10 @@ interface PlaylistRepository {
 
   suspend fun refresh(playlistId: Long): ImportResult
 
+  suspend fun addEpgSource(playlistId: Long, url: String): ImportResult
+
+  suspend fun deleteEpgSource(sourceId: Long): ImportResult
+
   suspend fun deletePlaylist(playlistId: Long)
 
   suspend fun setFavorite(channelId: Long, isFavorite: Boolean)

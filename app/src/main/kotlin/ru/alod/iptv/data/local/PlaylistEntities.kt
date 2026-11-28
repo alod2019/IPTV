@@ -1,9 +1,11 @@
 package ru.alod.iptv.data.local
 
+import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import androidx.room.Relation
 
 @Entity(tableName = "playlists")
 data class PlaylistEntity(
@@ -68,4 +70,28 @@ data class ProgramEntity(
   val description: String?,
   val startMillis: Long,
   val endMillis: Long,
+)
+
+@Entity(
+  tableName = "epg_sources",
+  foreignKeys = [
+    ForeignKey(
+      entity = PlaylistEntity::class,
+      parentColumns = ["id"],
+      childColumns = ["playlistId"],
+      onDelete = ForeignKey.CASCADE,
+    ),
+  ],
+  indices = [Index(value = ["playlistId", "url"], unique = true)],
+)
+data class EpgSourceEntity(
+  @PrimaryKey(autoGenerate = true) val id: Long = 0,
+  val playlistId: Long,
+  val url: String,
+)
+
+data class PlaylistWithEpgSources(
+  @Embedded val playlist: PlaylistEntity,
+  @Relation(parentColumn = "id", entityColumn = "playlistId")
+  val epgSources: List<EpgSourceEntity>,
 )

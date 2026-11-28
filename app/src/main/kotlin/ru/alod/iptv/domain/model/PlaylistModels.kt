@@ -15,6 +15,13 @@ data class Playlist(
   val lastChannelId: Long?,
   val epgUrl: String? = null,
   val epgEnabled: Boolean = false,
+  val epgSources: List<EpgSource> = emptyList(),
+)
+
+data class EpgSource(
+  val id: Long,
+  val playlistId: Long,
+  val url: String,
 )
 
 data class Channel(
