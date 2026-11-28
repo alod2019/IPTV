@@ -181,6 +181,15 @@ internal fun MainScreenContent(
           contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+          if (state.channels.any(Channel::isFavorite)) {
+            item {
+              FilterChip(
+                selected = state.favoritesOnly,
+                onClick = onFavoritesToggle,
+                label = { Text(stringResource(R.string.favorites)) },
+              )
+            }
+          }
           item {
             FilterChip(
               selected = state.selectedGroup == null && !state.favoritesOnly,
@@ -189,13 +198,6 @@ internal fun MainScreenContent(
                 if (state.favoritesOnly) onFavoritesToggle()
               },
               label = { Text(stringResource(R.string.all_channels)) },
-            )
-          }
-          item {
-            FilterChip(
-              selected = state.favoritesOnly,
-              onClick = onFavoritesToggle,
-              label = { Text(stringResource(R.string.favorites)) },
             )
           }
           items(state.groups) { group ->

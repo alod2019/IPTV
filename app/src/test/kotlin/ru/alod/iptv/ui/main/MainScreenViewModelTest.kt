@@ -65,6 +65,18 @@ class MainScreenViewModelTest {
   }
 
   @Test
+  fun removingLastFavorite_disablesFavoritesFilter() = runTest {
+    val viewModel = MainScreenViewModel(FakePlaylistRepository())
+    viewModel.toggleFavorites()
+
+    viewModel.setFavorite(content(viewModel).visibleChannels.single())
+
+    val state = content(viewModel)
+    assertFalse(state.favoritesOnly)
+    assertEquals(listOf("News", "Film"), state.visibleChannels.map(Channel::name))
+  }
+
+  @Test
   fun successfulImport_selectsPlaylistAndShowsSkippedCount() = runTest {
     val repository = FakePlaylistRepository()
     val viewModel = MainScreenViewModel(repository)

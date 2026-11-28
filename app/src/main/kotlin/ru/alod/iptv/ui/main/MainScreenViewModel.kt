@@ -152,7 +152,13 @@ class MainScreenViewModel(
     channelsJob = viewModelScope.launch {
       repository.observeChannels(playlistId)
         .catch { _uiState.value = content().copy(operationError = it.toImportError()) }
-        .collect { channels -> _uiState.value = content().copy(channels = channels) }
+        .collect { channels ->
+          val current = content()
+          _uiState.value = current.copy(
+            channels = channels,
+            favoritesOnly = current.favoritesOnly && channels.any(Channel::isFavorite),
+          )
+        }
     }
   }
 

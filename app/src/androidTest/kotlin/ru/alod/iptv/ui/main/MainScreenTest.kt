@@ -2,11 +2,13 @@ package ru.alod.iptv.ui.main
 
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import ru.alod.iptv.domain.model.Channel
@@ -16,6 +18,30 @@ import ru.alod.iptv.domain.model.PlaylistSource
 class MainScreenTest {
   @get:Rule
   val composeTestRule = createAndroidComposeRule<ComponentActivity>()
+
+  @Test
+  fun favoritesTab_isFirstWhenFavoritesExist() {
+    composeTestRule.setContent { TestMainScreen() }
+
+    val favoritesLeft = composeTestRule.onNodeWithText("Избранное")
+      .assertIsDisplayed()
+      .getUnclippedBoundsInRoot()
+      .left
+    val allChannelsLeft = composeTestRule.onNodeWithText("Все каналы")
+      .assertIsDisplayed()
+      .getUnclippedBoundsInRoot()
+      .left
+
+    assertTrue(favoritesLeft < allChannelsLeft)
+  }
+
+  @Test
+  fun favoritesTab_isHiddenWithoutFavorites() {
+    composeTestRule.setContent { TestMainScreen(withFavoriteChannel = false) }
+
+    composeTestRule.onNodeWithText("Избранное").assertDoesNotExist()
+    composeTestRule.onNodeWithText("Все каналы").assertIsDisplayed()
+  }
 
   @Test
   fun channelClick_opensSelectedChannel() {
@@ -85,6 +111,7 @@ class MainScreenTest {
 
 @androidx.compose.runtime.Composable
 private fun TestMainScreen(
+  withFavoriteChannel: Boolean = true,
   state: MainScreenUiState.Content = MainScreenUiState.Content(
     playlists = listOf(Playlist(1, "Test", PlaylistSource.URL, "", null, 0, null)),
     selectedPlaylistId = 1,
@@ -94,7 +121,7 @@ private fun TestMainScreen(
         currentProgram = ru.alod.iptv.domain.model.Program("Morning", null, 0, 60_000),
         nextProgram = ru.alod.iptv.domain.model.Program("Next", null, 60_000, 120_000),
       ),
-      Channel(2, 1, "two", "Sample2", "https://example.com/2.m3u8", null, "Movies", null, true),
+      Channel(2, 1, "two", "Sample2", "https://example.com/2.m3u8", null, "Movies", null, withFavoriteChannel),
     ),
   ),
   onChannelClick: (Channel) -> Unit = {},
