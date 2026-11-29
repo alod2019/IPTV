@@ -46,6 +46,12 @@ class HlsPlaybackTest {
         "/manifest" -> MockResponse()
           .setHeader("Content-Type", "application/dash+xml")
           .setBody("<MPD></MPD>")
+        "/body-hls" -> MockResponse()
+          .setHeader("Content-Type", "application/octet-stream")
+          .apply { if (request.method != "HEAD") setBody(hlsManifest()) }
+        "/progressive" -> MockResponse()
+          .setHeader("Content-Type", "video/mp2t")
+          .setBody(Buffer().write(segment))
         "/segment.ts" -> MockResponse()
           .setHeader("Content-Type", "video/mp2t")
           .setBody(Buffer().write(segment))
@@ -86,6 +92,28 @@ class HlsPlaybackTest {
     }
 
     assertEquals(MimeTypes.APPLICATION_MPD, mediaItem.localConfiguration?.mimeType)
+  }
+
+  @Test
+  fun extensionlessHlsStream_withoutContentType_isSniffedFromBody() {
+    val mediaItem = runBlocking {
+      StreamMediaItemFactory(OkHttpClient()).create(server.url("/body-hls").toString())
+    }
+
+    assertEquals(2, server.requestCount)
+    assertEquals(MimeTypes.APPLICATION_M3U8, mediaItem.localConfiguration?.mimeType)
+  }
+
+  @Test
+  fun progressiveContentType_doesNotCauseGetProbe() {
+    val mediaItem = runBlocking {
+      StreamMediaItemFactory(OkHttpClient()).create(server.url("/progressive").toString())
+    }
+
+    assertNull(mediaItem.localConfiguration?.mimeType)
+    assertEquals(1, server.requestCount)
+    val request = server.takeRequest(1, TimeUnit.SECONDS)
+    assertEquals("HEAD", request?.method)
   }
 
   private fun assertStreamReady(mediaItem: MediaItem) {

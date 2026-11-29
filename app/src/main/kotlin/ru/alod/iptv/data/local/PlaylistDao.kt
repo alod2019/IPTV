@@ -86,13 +86,16 @@ interface PlaylistDao {
   @Query("DELETE FROM programs WHERE playlistId = :playlistId")
   suspend fun deletePrograms(playlistId: Long)
 
+  @Query("DELETE FROM programs WHERE playlistId = :playlistId AND sourceKey = :sourceKey")
+  suspend fun deletePrograms(playlistId: Long, sourceKey: String)
+
   @Query("DELETE FROM playlists WHERE id = :playlistId")
   suspend fun deletePlaylist(playlistId: Long)
 
   @Query(
     "UPDATE playlists SET name = :name, updatedAt = :updatedAt, skippedChannels = :skippedChannels, " +
-      "lastChannelId = :lastChannelId, epgUrl = :epgUrl, epgEnabled = :epgEnabled, epgUpdatedAt = :epgUpdatedAt " +
-      "WHERE id = :playlistId",
+      "lastChannelId = :lastChannelId, epgUrl = :epgUrl, epgEnabled = :epgEnabled, " +
+      "epgUpdatedAt = :epgUpdatedAt, epgLoadFailed = :epgLoadFailed WHERE id = :playlistId",
   )
   suspend fun updateAfterImport(
     playlistId: Long,
@@ -103,10 +106,17 @@ interface PlaylistDao {
     epgUrl: String?,
     epgEnabled: Boolean,
     epgUpdatedAt: Long?,
+    epgLoadFailed: Boolean,
   )
 
-  @Query("UPDATE playlists SET epgUpdatedAt = :epgUpdatedAt WHERE id = :playlistId")
-  suspend fun updateEpgUpdatedAt(playlistId: Long, epgUpdatedAt: Long?)
+  @Query(
+    "UPDATE playlists SET epgUpdatedAt = :epgUpdatedAt, epgLoadFailed = :epgLoadFailed " +
+      "WHERE id = :playlistId",
+  )
+  suspend fun updateEpgStatus(playlistId: Long, epgUpdatedAt: Long?, epgLoadFailed: Boolean)
+
+  @Query("UPDATE epg_sources SET loadFailed = :loadFailed WHERE id = :sourceId")
+  suspend fun updateEpgSourceStatus(sourceId: Long, loadFailed: Boolean)
 
   @Query("UPDATE channels SET isFavorite = :isFavorite WHERE id = :channelId")
   suspend fun setFavorite(channelId: Long, isFavorite: Boolean)

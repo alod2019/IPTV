@@ -8,6 +8,7 @@ enum class ImportError {
   EMPTY,
   TOO_LARGE,
   FILE_ACCESS,
+  GENERIC,
 }
 
 class PlaylistImportException(

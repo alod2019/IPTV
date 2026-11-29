@@ -21,6 +21,7 @@ import okio.Buffer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -34,6 +35,7 @@ import ru.alod.iptv.domain.repository.PlaylistRepository
 class PlayerViewModelTest {
   private lateinit var server: MockWebServer
   private var viewModelStore: ViewModelStore? = null
+  private var activeViewModel: PlayerViewModel? = null
 
   @Before
   fun setUp() {
@@ -49,6 +51,10 @@ class PlayerViewModelTest {
         "/live.m3u8" -> MockResponse()
           .setHeader("Content-Type", "application/vnd.apple.mpegurl")
           .setBody(hlsManifest())
+        "/slow" -> MockResponse()
+          .setHeadersDelay(5, TimeUnit.SECONDS)
+          .setHeader("Content-Type", "application/vnd.apple.mpegurl")
+          .setBody(hlsManifest())
         "/segment.ts" -> MockResponse()
           .setHeader("Content-Type", "video/mp2t")
           .setBody(Buffer().write(segment))
@@ -61,8 +67,10 @@ class PlayerViewModelTest {
   @After
   fun tearDown() {
     InstrumentationRegistry.getInstrumentation().runOnMainSync {
+      activeViewModel?.uiState?.value?.player?.stop()
       viewModelStore?.clear()
       viewModelStore = null
+      activeViewModel = null
     }
     server.shutdown()
   }
@@ -123,9 +131,72 @@ class PlayerViewModelTest {
       DelayedRepository(channel("/stalled.m3u8"), CompletableDeferred(Unit)),
       bufferingTimeoutMillis = 200,
     )
+    InstrumentationRegistry.getInstrumentation().runOnMainSync { viewModel.resume() }
 
     assertEquals(PlayerError.TIMEOUT, awaitError(viewModel))
     assertFalse(viewModel.uiState.value.isBuffering)
+  }
+
+  @Test
+  fun pausedBuffering_doesNotShowTimeout() {
+    val viewModel = createViewModel(
+      DelayedRepository(channel("/stalled.m3u8"), CompletableDeferred(Unit)),
+      bufferingTimeoutMillis = 200,
+    )
+    InstrumentationRegistry.getInstrumentation().runOnMainSync {
+      viewModel.resume()
+      viewModel.pause()
+    }
+    awaitPlayer(viewModel)
+
+    Thread.sleep(500)
+
+    assertNull(viewModel.uiState.value.error)
+  }
+
+  @Test
+  fun userPausedBuffering_doesNotShowTimeout() {
+    val viewModel = createViewModel(
+      DelayedRepository(channel("/stalled.m3u8"), CompletableDeferred(Unit)),
+      bufferingTimeoutMillis = 200,
+    )
+    InstrumentationRegistry.getInstrumentation().runOnMainSync { viewModel.resume() }
+    val player = awaitPlayer(viewModel)
+    InstrumentationRegistry.getInstrumentation().runOnMainSync { player.pause() }
+
+    Thread.sleep(500)
+
+    assertNull(viewModel.uiState.value.error)
+  }
+
+  @Test
+  fun slowStreamTypeProbe_showsTimeout() {
+    val viewModel = createViewModel(
+      DelayedRepository(channel("/slow"), CompletableDeferred(Unit)),
+      bufferingTimeoutMillis = 200,
+    )
+
+    assertEquals(PlayerError.TIMEOUT, awaitError(viewModel))
+    assertFalse(viewModel.uiState.value.isLoading)
+  }
+
+  @Test
+  fun retryAfterInitializationError_createsPlayer() {
+    val repository = DelayedRepository(
+      channel(),
+      CompletableDeferred(Unit),
+      failure = IllegalStateException("Database unavailable"),
+    )
+    val viewModel = createViewModel(repository)
+    assertEquals(PlayerError.GENERIC, awaitError(viewModel))
+
+    InstrumentationRegistry.getInstrumentation().runOnMainSync {
+      repository.failure = null
+      viewModel.retry()
+    }
+
+    awaitPlayer(viewModel)
+    assertNull(viewModel.uiState.value.error)
   }
 
   private fun createViewModel(
@@ -151,6 +222,7 @@ class PlayerViewModelTest {
         },
       )[PlayerViewModel::class.java]
     }
+    activeViewModel = viewModel
     return viewModel
   }
 
@@ -202,7 +274,7 @@ class PlayerViewModelTest {
 private class DelayedRepository(
   private val channel: Channel,
   private val channelLoaded: CompletableDeferred<Unit>,
-  private val failure: Throwable? = null,
+  var failure: Throwable? = null,
 ) : PlaylistRepository {
   override fun observePlaylists(): Flow<List<Playlist>> = emptyFlow()
 

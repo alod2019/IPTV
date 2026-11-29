@@ -28,7 +28,9 @@
     <string name="skip_epg">Без EPG</string>
     <string name="epg_confirmation_title">В плейлисте найдена EPG</string>
     <string name="epg_confirmation_message">Загрузить телепрограмму и использовать её для каналов?</string>
-    <string name="epg_import_failed">EPG не загрузилась. Каналы и предыдущая телепрограмма сохранены. Приложение повторит загрузку при обновлении.</string>
+    <string name="epg_import_failed">Некоторые источники EPG недоступны. Каналы и сохранённая телепрограмма оставлены без изменений, доступные данные обновлены.</string>
+    <string name="epg_source_failed">Не удалось загрузить этот источник. Используются его сохранённые программы.</string>
+    <string name="epg_embedded_source_failed">Встроенный источник EPG недоступен. Используются его сохранённые программы.</string>
     <string name="epg_sources">Внешние источники EPG</string>
     <string name="epg_source_url">URL XMLTV/XMLTV.gz</string>
     <string name="add_epg_source">Добавить источник</string>
@@ -44,6 +46,7 @@
     <string name="error_empty">В плейлисте нет доступных HTTP(S)-каналов.</string>
     <string name="error_too_large">Плейлист превышает максимальный размер 10 МБ.</string>
     <string name="error_file_access">Не удалось открыть файл. Выберите его ещё раз.</string>
+    <string name="error_generic">Не удалось загрузить данные. Повторите попытку.</string>
     <string name="player_channel_not_found">Канал не найден. Обновите плейлист и выберите его ещё раз.</string>
     <string name="player_error_network">Не удалось загрузить поток. Проверьте сеть и доступность канала.</string>
     <string name="player_error_timeout">Время ожидания видеопотока истекло.</string>

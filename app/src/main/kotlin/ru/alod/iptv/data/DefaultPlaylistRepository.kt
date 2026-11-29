@@ -40,7 +40,7 @@ class DefaultPlaylistRepository(
   private val sourceLoader: PlaylistSourceLoader,
   private val parser: M3uParser,
   private val clock: () -> Long = System::currentTimeMillis,
-  private val epgLoader: EpgLoader? = null,
+  private val epgLoader: EpgLoader,
 ) : PlaylistRepository {
   private val dao = database.playlistDao()
 
@@ -48,7 +48,7 @@ class DefaultPlaylistRepository(
     dao.observePlaylists().map { playlists -> playlists.map(::toPlaylist) }
 
   override suspend fun addEpgSource(playlistId: Long, url: String): ImportResult {
-    val playlist = dao.playlist(playlistId) ?: throw PlaylistImportException(ImportError.FILE_ACCESS)
+    val playlist = dao.playlist(playlistId) ?: throw PlaylistImportException(ImportError.GENERIC)
     val sourceUrl = url.trim().toHttpUrlOrNull()?.toString()
       ?: throw PlaylistImportException(ImportError.INVALID_FORMAT)
     val insertedId = dao.insertEpgSource(EpgSourceEntity(playlistId = playlistId, url = sourceUrl))
@@ -57,26 +57,23 @@ class DefaultPlaylistRepository(
   }
 
   override suspend fun deleteEpgSource(sourceId: Long): ImportResult {
-    val source = dao.epgSource(sourceId) ?: throw PlaylistImportException(ImportError.FILE_ACCESS)
-    val playlist = dao.playlist(source.playlistId) ?: throw PlaylistImportException(ImportError.FILE_ACCESS)
-    dao.deleteEpgSource(sourceId)
+    val source = dao.epgSource(sourceId) ?: throw PlaylistImportException(ImportError.GENERIC)
+    val playlist = dao.playlist(source.playlistId) ?: throw PlaylistImportException(ImportError.GENERIC)
+    database.withTransaction {
+      dao.deleteEpgSource(sourceId)
+      dao.deletePrograms(playlist.id, externalEpgSourceKey(sourceId))
+    }
     return reloadEpg(playlist)
   }
 
   private suspend fun reloadEpg(playlist: PlaylistEntity): ImportResult {
     val epg = loadEpg(playlist.location, playlist.epgUrl, playlist.epgEnabled, dao.epgSources(playlist.id))
     database.withTransaction {
-      if (!epg.hasSources || !epg.failed) {
-        dao.deletePrograms(playlist.id)
-        dao.insertPrograms(epg.programs.toEntities(playlist.id))
-      }
-      dao.updateEpgUpdatedAt(
+      applyEpg(playlist.id, epg)
+      dao.updateEpgStatus(
         playlistId = playlist.id,
-        epgUpdatedAt = when {
-          !epg.hasSources -> null
-          epg.failed -> playlist.epgUpdatedAt
-          else -> clock()
-        },
+        epgUpdatedAt = epg.updatedAt(playlist.epgUpdatedAt),
+        epgLoadFailed = epg.embeddedSource?.failed == true,
       )
     }
     return ImportResult(playlist.id, 0, 0, epg.failed)
@@ -117,7 +114,7 @@ class DefaultPlaylistRepository(
   }
 
   override suspend fun refresh(playlistId: Long): ImportResult {
-    val playlist = dao.playlist(playlistId) ?: throw PlaylistImportException(ImportError.FILE_ACCESS)
+    val playlist = dao.playlist(playlistId) ?: throw PlaylistImportException(ImportError.GENERIC)
     val text = when (playlist.sourceType) {
       PlaylistSource.URL.name -> sourceLoader.loadUrl(playlist.location)
       PlaylistSource.FILE.name -> sourceLoader.loadFile(playlist.location)
@@ -154,20 +151,22 @@ class DefaultPlaylistRepository(
     externalSources: List<EpgSourceEntity> = emptyList(),
   ): EpgLoadResult {
     val embeddedUrl = if (enabled) resolveEpgUrl(playlistLocation, rawUrl) else null
-    val urls = listOfNotNull(embeddedUrl) + externalSources.map(EpgSourceEntity::url)
-    if (urls.isEmpty()) return EpgLoadResult()
-    if (epgLoader == null) return EpgLoadResult(url = embeddedUrl, hasSources = true)
-    val programs = mutableListOf<ParsedEpgProgram>()
-    for (url in urls) {
+    val requests = listOfNotNull(
+      embeddedUrl?.let { EpgSourceRequest(EMBEDDED_EPG_SOURCE_KEY, it) },
+    ) + externalSources.map { source ->
+      EpgSourceRequest(externalEpgSourceKey(source.id), source.url, source.id)
+    }
+    if (requests.isEmpty()) return EpgLoadResult()
+    val sources = requests.map { request ->
       try {
-        programs += epgLoader.load(url)
+        EpgSourceResult(request, programs = epgLoader.load(request.url))
       } catch (exception: CancellationException) {
         throw exception
       } catch (_: Exception) {
-        return EpgLoadResult(url = embeddedUrl, hasSources = true, failed = true)
+        EpgSourceResult(request, failed = true)
       }
     }
-    return EpgLoadResult(url = embeddedUrl, hasSources = true, programs = programs)
+    return EpgLoadResult(url = embeddedUrl, sources = sources)
   }
 
   private fun resolveEpgUrl(playlistLocation: String, rawUrl: String?): String? {
@@ -202,13 +201,12 @@ class DefaultPlaylistRepository(
         lastChannelId = null,
         epgUrl = epg.url,
         epgEnabled = epg.url != null,
-        epgUpdatedAt = if (epg.failed || epg.url == null) null else clock(),
+        epgUpdatedAt = epg.updatedAt(previous = null),
+        epgLoadFailed = epg.embeddedSource?.failed == true,
       )
       val playlistId = dao.insertPlaylist(playlist)
       val ids = dao.insertChannels(parsed.toEntities(playlistId))
-      if (epg.url != null && !epg.failed) {
-        dao.insertPrograms(epg.programs.toEntities(playlistId))
-      }
+      applyEpg(playlistId, epg)
       ImportResult(playlistId, ids.size, parsed.skippedChannels, epg.failed)
     }
   }
@@ -220,7 +218,7 @@ class DefaultPlaylistRepository(
   ): ImportResult {
     requireNotEmpty(parsed)
     return database.withTransaction {
-      val current = dao.playlist(playlist.id) ?: throw PlaylistImportException(ImportError.FILE_ACCESS)
+      val current = dao.playlist(playlist.id) ?: throw PlaylistImportException(ImportError.GENERIC)
       val previous = dao.channels(playlist.id)
       val favorites = previous.filter { it.isFavorite }.mapTo(mutableSetOf()) { it.stableKey }
       val lastStableKey = previous.firstOrNull { it.id == current.lastChannelId }?.stableKey
@@ -228,10 +226,7 @@ class DefaultPlaylistRepository(
       val entities = parsed.toEntities(playlist.id, favorites)
       val ids = dao.insertChannels(entities)
       val lastChannelId = entities.indices.firstOrNull { entities[it].stableKey == lastStableKey }?.let(ids::get)
-      if (!epg.hasSources || !epg.failed) {
-        dao.deletePrograms(playlist.id)
-        dao.insertPrograms(epg.programs.toEntities(playlist.id))
-      }
+      applyEpg(playlist.id, epg)
       dao.updateAfterImport(
         playlistId = playlist.id,
         name = current.name,
@@ -240,15 +235,38 @@ class DefaultPlaylistRepository(
         lastChannelId = lastChannelId,
         epgUrl = epg.url,
         epgEnabled = epg.url != null,
-        epgUpdatedAt = when {
-          !epg.hasSources -> null
-          epg.failed -> current.epgUpdatedAt
-          else -> clock()
-        },
+        epgUpdatedAt = epg.updatedAt(current.epgUpdatedAt),
+        epgLoadFailed = epg.embeddedSource?.failed == true,
       )
       ImportResult(playlist.id, ids.size, parsed.skippedChannels, epg.failed)
     }
   }
+
+  private suspend fun applyEpg(playlistId: Long, epg: EpgLoadResult) {
+    if (epg.embeddedSource == null) {
+      dao.deletePrograms(playlistId, EMBEDDED_EPG_SOURCE_KEY)
+    }
+    epg.sources.forEach { source ->
+      source.request.externalSourceId?.let { sourceId ->
+        dao.updateEpgSourceStatus(sourceId, source.failed)
+      }
+      if (!source.failed) {
+        dao.deletePrograms(playlistId, source.request.key)
+        dao.insertPrograms(source.programs.toEntities(playlistId, source.request.key))
+      }
+    }
+  }
+
+  private fun EpgLoadResult.updatedAt(previous: Long?): Long? {
+    val embedded = embeddedSource
+    return when {
+      embedded == null -> null
+      embedded.failed -> previous
+      else -> clock()
+    }
+  }
+
+  private fun externalEpgSourceKey(sourceId: Long) = "external:$sourceId"
 
   private fun requireNotEmpty(parsed: ParsedPlaylist) {
     if (parsed.channels.isEmpty()) throw PlaylistImportException(ImportError.EMPTY)
@@ -261,16 +279,18 @@ class DefaultPlaylistRepository(
     }
   }
 
-  private fun List<ParsedEpgProgram>.toEntities(playlistId: Long): List<ProgramEntity> = map { program ->
-    ProgramEntity(
-      playlistId = playlistId,
-      channelTvgId = program.channelId,
-      title = program.title,
-      description = program.description,
-      startMillis = program.startMillis,
-      endMillis = program.endMillis,
-    )
-  }
+  private fun List<ParsedEpgProgram>.toEntities(playlistId: Long, sourceKey: String): List<ProgramEntity> =
+    map { program ->
+      ProgramEntity(
+        playlistId = playlistId,
+        channelTvgId = program.channelId,
+        title = program.title,
+        description = program.description,
+        startMillis = program.startMillis,
+        endMillis = program.endMillis,
+        sourceKey = sourceKey,
+      )
+    }
 
   private fun ParsedPlaylist.toEntities(
     playlistId: Long,
@@ -306,7 +326,7 @@ class DefaultPlaylistRepository(
 
   private fun ParsedChannel.duplicateKey(): String {
     val digest = MessageDigest.getInstance("SHA-256")
-    listOf(tvgId, streamUrl.trim(), name, groupName).forEach { value ->
+    listOf(tvgId, name, groupName).forEach { value ->
       digest.update((value?.length?.toString() ?: "-1").toByteArray(Charsets.UTF_8))
       digest.update(':'.code.toByte())
       value?.let { digest.update(it.toByteArray(Charsets.UTF_8)) }
@@ -326,8 +346,9 @@ class DefaultPlaylistRepository(
     lastChannelId = entity.playlist.lastChannelId,
     epgUrl = entity.playlist.epgUrl,
     epgEnabled = entity.playlist.epgEnabled,
+    epgLoadFailed = entity.playlist.epgLoadFailed,
     epgSources = entity.epgSources.sortedBy(EpgSourceEntity::id).map { source ->
-      EpgSource(source.id, source.playlistId, source.url)
+      EpgSource(source.id, source.playlistId, source.url, source.loadFailed)
     },
   )
 
@@ -356,14 +377,28 @@ class DefaultPlaylistRepository(
     endMillis = endMillis,
   )
 
-  private data class EpgLoadResult(
-    val url: String? = null,
-    val hasSources: Boolean = url != null,
+  private data class EpgSourceRequest(
+    val key: String,
+    val url: String,
+    val externalSourceId: Long? = null,
+  )
+
+  private data class EpgSourceResult(
+    val request: EpgSourceRequest,
     val programs: List<ParsedEpgProgram> = emptyList(),
     val failed: Boolean = false,
   )
 
+  private data class EpgLoadResult(
+    val url: String? = null,
+    val sources: List<EpgSourceResult> = emptyList(),
+  ) {
+    val embeddedSource: EpgSourceResult? get() = sources.firstOrNull { it.request.key == EMBEDDED_EPG_SOURCE_KEY }
+    val failed: Boolean get() = sources.any(EpgSourceResult::failed)
+  }
+
   private companion object {
     const val DEFAULT_PLAYLIST_NAME = "IPTV"
+    const val EMBEDDED_EPG_SOURCE_KEY = "embedded"
   }
 }

@@ -2,11 +2,11 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "938136782e5adeb5835acfa761a7ab1b",
+    "identityHash": "7d566a1d39645ea209195cb7d5cf881b",
     "entities": [
       {
         "tableName": "playlists",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `sourceType` TEXT NOT NULL, `location` TEXT NOT NULL, `updatedAt` INTEGER, `skippedChannels` INTEGER NOT NULL, `lastChannelId` INTEGER, `epgUrl` TEXT, `epgEnabled` INTEGER NOT NULL, `epgUpdatedAt` INTEGER)",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `sourceType` TEXT NOT NULL, `location` TEXT NOT NULL, `updatedAt` INTEGER, `skippedChannels` INTEGER NOT NULL, `lastChannelId` INTEGER, `epgUrl` TEXT, `epgEnabled` INTEGER NOT NULL, `epgUpdatedAt` INTEGER, `epgLoadFailed` INTEGER NOT NULL)",
         "fields": [
           {
             "fieldPath": "id",
@@ -63,6 +63,12 @@
             "fieldPath": "epgUpdatedAt",
             "columnName": "epgUpdatedAt",
             "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "epgLoadFailed",
+            "columnName": "epgLoadFailed",
+            "affinity": "INTEGER",
+            "notNull": true
           }
         ],
         "primaryKey": {
@@ -189,7 +195,7 @@
       },
       {
         "tableName": "programs",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`playlistId` INTEGER NOT NULL, `channelTvgId` TEXT NOT NULL, `title` TEXT NOT NULL, `description` TEXT, `startMillis` INTEGER NOT NULL, `endMillis` INTEGER NOT NULL, PRIMARY KEY(`playlistId`, `channelTvgId`, `startMillis`), FOREIGN KEY(`playlistId`) REFERENCES `playlists`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`playlistId` INTEGER NOT NULL, `channelTvgId` TEXT NOT NULL, `title` TEXT NOT NULL, `description` TEXT, `startMillis` INTEGER NOT NULL, `endMillis` INTEGER NOT NULL, `sourceKey` TEXT NOT NULL, PRIMARY KEY(`playlistId`, `channelTvgId`, `startMillis`), FOREIGN KEY(`playlistId`) REFERENCES `playlists`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "playlistId",
@@ -224,6 +230,12 @@
             "fieldPath": "endMillis",
             "columnName": "endMillis",
             "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sourceKey",
+            "columnName": "sourceKey",
+            "affinity": "TEXT",
             "notNull": true
           }
         ],
@@ -273,7 +285,7 @@
       },
       {
         "tableName": "epg_sources",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `playlistId` INTEGER NOT NULL, `url` TEXT NOT NULL, FOREIGN KEY(`playlistId`) REFERENCES `playlists`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `playlistId` INTEGER NOT NULL, `url` TEXT NOT NULL, `loadFailed` INTEGER NOT NULL, FOREIGN KEY(`playlistId`) REFERENCES `playlists`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "id",
@@ -291,6 +303,12 @@
             "fieldPath": "url",
             "columnName": "url",
             "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "loadFailed",
+            "columnName": "loadFailed",
+            "affinity": "INTEGER",
             "notNull": true
           }
         ],
@@ -329,7 +347,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '938136782e5adeb5835acfa761a7ab1b')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '7d566a1d39645ea209195cb7d5cf881b')"
     ]
   }
 }

@@ -82,9 +82,6 @@ fun PlayerScreen(
       }
     }
     lifecycleOwner.lifecycle.addObserver(observer)
-    if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-      viewModel.resume()
-    }
     onDispose {
       lifecycleOwner.lifecycle.removeObserver(observer)
       viewModel.pause()
@@ -128,6 +125,7 @@ fun PlayerScreen(
         view.player = state.player
         view.resizeMode = resizeMode
       },
+      onRelease = { view -> view.player = null },
     )
     if (areControlsVisible) {
       CenterAlignedTopAppBar(

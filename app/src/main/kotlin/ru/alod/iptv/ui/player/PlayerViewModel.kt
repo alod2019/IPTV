@@ -10,10 +10,12 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import ru.alod.iptv.domain.model.Channel
 import ru.alod.iptv.domain.repository.PlaylistRepository
 
@@ -39,11 +41,18 @@ class PlayerViewModel(
       ) {
         userWantsPlayback = playWhenReady
       }
+      if (playWhenReady && isForeground && userWantsPlayback &&
+        exoPlayer?.playbackState == Player.STATE_BUFFERING
+      ) {
+        scheduleBufferingTimeout()
+      } else if (!playWhenReady) {
+        bufferingTimeoutJob?.cancel()
+      }
     }
 
     override fun onPlaybackStateChanged(playbackState: Int) {
       _uiState.value = _uiState.value.copy(isBuffering = playbackState == Player.STATE_BUFFERING)
-      if (playbackState == Player.STATE_BUFFERING) {
+      if (playbackState == Player.STATE_BUFFERING && isForeground && userWantsPlayback) {
         scheduleBufferingTimeout()
       } else {
         bufferingTimeoutJob?.cancel()
@@ -61,7 +70,15 @@ class PlayerViewModel(
   }
 
   init {
-    viewModelScope.launch { loadChannel() }
+    viewModelScope.launch { loadChannelWithTimeout() }
+  }
+
+  private suspend fun loadChannelWithTimeout() {
+    try {
+      withTimeout(bufferingTimeoutMillis) { loadChannel() }
+    } catch (_: TimeoutCancellationException) {
+      showInitializationError(PlayerError.TIMEOUT)
+    }
   }
 
   private suspend fun loadChannel() {
@@ -83,11 +100,13 @@ class PlayerViewModel(
     isForeground = true
     if (_uiState.value.error == null && userWantsPlayback) {
       exoPlayer?.setPlayWhenReadyFromLifecycle(true)
+      if (exoPlayer?.playbackState == Player.STATE_BUFFERING) scheduleBufferingTimeout()
     }
   }
 
   fun pause() {
     isForeground = false
+    bufferingTimeoutJob?.cancel()
     exoPlayer?.setPlayWhenReadyFromLifecycle(false)
   }
 
@@ -97,7 +116,7 @@ class PlayerViewModel(
     val player = exoPlayer
     if (player == null) {
       _uiState.value = _uiState.value.copy(error = null, isLoading = true, isBuffering = false)
-      viewModelScope.launch { loadChannel() }
+      viewModelScope.launch { loadChannelWithTimeout() }
       return
     }
     _uiState.value = _uiState.value.copy(error = null, isBuffering = true)
@@ -135,14 +154,16 @@ class PlayerViewModel(
     bufferingTimeoutJob?.cancel()
     bufferingTimeoutJob = viewModelScope.launch {
       delay(bufferingTimeoutMillis)
-      if (exoPlayer?.playbackState == Player.STATE_BUFFERING && _uiState.value.error == null) {
+      if (isForeground && userWantsPlayback && exoPlayer?.playWhenReady == true &&
+        exoPlayer?.playbackState == Player.STATE_BUFFERING && _uiState.value.error == null
+      ) {
         exoPlayer?.stop()
         _uiState.value = _uiState.value.copy(isBuffering = false, error = PlayerError.TIMEOUT)
       }
     }
   }
 
-  private fun showInitializationError() {
+  private fun showInitializationError(error: PlayerError = PlayerError.GENERIC) {
     bufferingTimeoutJob?.cancel()
     exoPlayer?.removeListener(listener)
     exoPlayer?.release()
@@ -151,7 +172,7 @@ class PlayerViewModel(
       player = null,
       isLoading = false,
       isBuffering = false,
-      error = PlayerError.GENERIC,
+      error = error,
     )
   }
 

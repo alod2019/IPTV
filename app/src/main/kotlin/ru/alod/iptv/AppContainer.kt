@@ -16,9 +16,10 @@ class AppContainer(
   context: Context,
   database: IptvDatabase? = null,
 ) {
-  private val httpClient = OkHttpClient.Builder()
+  internal val httpClient = OkHttpClient.Builder()
     .connectTimeout(15, TimeUnit.SECONDS)
     .readTimeout(30, TimeUnit.SECONDS)
+    .callTimeout(120, TimeUnit.SECONDS)
     .build()
 
   private val database: IptvDatabase = database ?: IptvDatabase.create(context)

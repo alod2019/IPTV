@@ -2,6 +2,7 @@ package ru.alod.iptv.ui.main
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,6 +24,7 @@ class MainScreenViewModel(
   val uiState: StateFlow<MainScreenUiState> = _uiState
   private var playlistsJob: Job? = null
   private var channelsJob: Job? = null
+  private var channelsPlaylistId: Long? = null
   private var epgConfirmation: CompletableDeferred<Boolean>? = null
 
   init {
@@ -30,6 +32,7 @@ class MainScreenViewModel(
   }
 
   fun retry() {
+    channelsPlaylistId = null
     _uiState.value = MainScreenUiState.Loading
     observePlaylists()
   }
@@ -131,7 +134,7 @@ class MainScreenViewModel(
             ?.takeIf { id -> playlists.any { it.id == id } }
             ?: playlists.firstOrNull()?.id
           _uiState.value = content.copy(playlists = playlists, selectedPlaylistId = selectedId)
-          if (selectedId != content.selectedPlaylistId || content.channelsJobNeeded) {
+          if (selectedId != content.selectedPlaylistId || selectedId != channelsPlaylistId) {
             observeChannels(selectedId)
           }
         }
@@ -160,11 +163,11 @@ class MainScreenViewModel(
 
   private fun observeChannels(playlistId: Long?) {
     channelsJob?.cancel()
+    channelsPlaylistId = playlistId
     if (playlistId == null) {
-      _uiState.value = content().copy(channels = emptyList(), channelsJobNeeded = false)
+      _uiState.value = content().copy(channels = emptyList())
       return
     }
-    _uiState.value = content().copy(channelsJobNeeded = false)
     channelsJob = viewModelScope.launch {
       repository.observeChannels(playlistId)
         .catch { _uiState.value = content().copy(operationError = it.toImportError()) }
@@ -184,7 +187,15 @@ class MainScreenViewModel(
   }
 
   private fun Throwable.toImportError(): ImportError =
-    (this as? PlaylistImportException)?.error ?: ImportError.NETWORK
+    (this as? PlaylistImportException)?.error ?: ImportError.GENERIC
+}
+
+private suspend fun <T> runCatching(block: suspend () -> T): Result<T> = try {
+  Result.success(block())
+} catch (exception: CancellationException) {
+  throw exception
+} catch (exception: Exception) {
+  Result.failure(exception)
 }
 
 sealed interface MainScreenUiState {
@@ -204,7 +215,6 @@ sealed interface MainScreenUiState {
     val skippedChannels: Int? = null,
     val epgError: Boolean = false,
     val isEpgConfirmationVisible: Boolean = false,
-    internal val channelsJobNeeded: Boolean = true,
   ) : MainScreenUiState {
     val selectedPlaylist: Playlist? get() = playlists.firstOrNull { it.id == selectedPlaylistId }
     val groups: List<String> get() = channels.mapNotNull { it.groupName }.distinct().sorted()

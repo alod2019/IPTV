@@ -147,6 +147,18 @@ class MainScreenViewModelTest {
   }
 
   @Test
+  fun failedImport_unknownErrorDoesNotAppearAsNetworkError() = runTest {
+    val repository = FakePlaylistRepository().apply {
+      importError = IllegalStateException("Database unavailable")
+    }
+    val viewModel = MainScreenViewModel(repository)
+
+    viewModel.refresh()
+
+    assertEquals(ImportError.GENERIC, content(viewModel).operationError)
+  }
+
+  @Test
   fun epgSourceChanges_useSelectedPlaylist() = runTest {
     val repository = FakePlaylistRepository()
     val viewModel = MainScreenViewModel(repository)

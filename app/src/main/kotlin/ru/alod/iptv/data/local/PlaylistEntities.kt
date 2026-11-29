@@ -19,6 +19,7 @@ data class PlaylistEntity(
   val epgUrl: String? = null,
   val epgEnabled: Boolean = false,
   val epgUpdatedAt: Long? = null,
+  val epgLoadFailed: Boolean = false,
 )
 
 @Entity(
@@ -70,6 +71,7 @@ data class ProgramEntity(
   val description: String?,
   val startMillis: Long,
   val endMillis: Long,
+  val sourceKey: String,
 )
 
 @Entity(
@@ -88,6 +90,7 @@ data class EpgSourceEntity(
   @PrimaryKey(autoGenerate = true) val id: Long = 0,
   val playlistId: Long,
   val url: String,
+  val loadFailed: Boolean = false,
 )
 
 data class PlaylistWithEpgSources(
