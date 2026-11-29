@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "7d566a1d39645ea209195cb7d5cf881b",
+    "identityHash": "eef767aeaf0c4a5fd995af2002dad27b",
     "entities": [
       {
         "tableName": "playlists",
@@ -195,7 +195,7 @@
       },
       {
         "tableName": "programs",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`playlistId` INTEGER NOT NULL, `channelTvgId` TEXT NOT NULL, `title` TEXT NOT NULL, `description` TEXT, `startMillis` INTEGER NOT NULL, `endMillis` INTEGER NOT NULL, `sourceKey` TEXT NOT NULL, PRIMARY KEY(`playlistId`, `channelTvgId`, `startMillis`), FOREIGN KEY(`playlistId`) REFERENCES `playlists`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`playlistId` INTEGER NOT NULL, `channelTvgId` TEXT NOT NULL, `title` TEXT NOT NULL, `description` TEXT, `startMillis` INTEGER NOT NULL, `endMillis` INTEGER NOT NULL, `sourceKey` TEXT NOT NULL, PRIMARY KEY(`playlistId`, `sourceKey`, `channelTvgId`, `startMillis`), FOREIGN KEY(`playlistId`) REFERENCES `playlists`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "playlistId",
@@ -243,6 +243,7 @@
           "autoGenerate": false,
           "columnNames": [
             "playlistId",
+            "sourceKey",
             "channelTvgId",
             "startMillis"
           ]
@@ -347,7 +348,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '7d566a1d39645ea209195cb7d5cf881b')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'eef767aeaf0c4a5fd995af2002dad27b')"
     ]
   }
 }

@@ -74,7 +74,9 @@ class StreamMediaItemFactory(
         }
 
         override fun onResponse(call: Call, response: Response) {
-          continuation.resume(response)
+          continuation.resume(response) { _, cancelledResponse, _ ->
+            cancelledResponse.close()
+          }
         }
       })
     }

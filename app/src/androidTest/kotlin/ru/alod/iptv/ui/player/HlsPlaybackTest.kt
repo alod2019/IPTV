@@ -12,13 +12,20 @@ import androidx.media3.exoplayer.ExoPlayer
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import okhttp3.MediaType
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import okio.Buffer
+import okio.BufferedSource
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -114,6 +121,49 @@ class HlsPlaybackTest {
     assertEquals(1, server.requestCount)
     val request = server.takeRequest(1, TimeUnit.SECONDS)
     assertEquals("HEAD", request?.method)
+  }
+
+  @Test
+  fun cancelledProbe_closesDeliveredResponse() = runBlocking {
+    val interceptorStarted = CountDownLatch(1)
+    val deliverResponse = CountDownLatch(1)
+    val responseClosed = CountDownLatch(1)
+    val body = object : ResponseBody() {
+      private val content = Buffer()
+
+      override fun contentType(): MediaType? = null
+
+      override fun contentLength(): Long = 0
+
+      override fun source(): BufferedSource = content
+
+      override fun close() {
+        content.close()
+        responseClosed.countDown()
+      }
+    }
+    val client = OkHttpClient.Builder().addInterceptor { chain ->
+      interceptorStarted.countDown()
+      assertTrue(deliverResponse.await(5, TimeUnit.SECONDS))
+      Response.Builder()
+        .request(chain.request())
+        .protocol(Protocol.HTTP_1_1)
+        .code(200)
+        .message("OK")
+        .header("Content-Type", "application/vnd.apple.mpegurl")
+        .body(body)
+        .build()
+    }.build()
+    val probe = launch(Dispatchers.Default) {
+      StreamMediaItemFactory(client).create("https://streams.test/cancelled")
+    }
+    assertTrue(interceptorStarted.await(5, TimeUnit.SECONDS))
+
+    probe.cancel()
+    deliverResponse.countDown()
+    probe.join()
+
+    assertTrue("Response body was not closed", responseClosed.await(5, TimeUnit.SECONDS))
   }
 
   private fun assertStreamReady(mediaItem: MediaItem) {

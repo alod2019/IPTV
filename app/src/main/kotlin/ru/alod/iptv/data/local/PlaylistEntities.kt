@@ -53,7 +53,7 @@ data class ChannelEntity(
 
 @Entity(
   tableName = "programs",
-  primaryKeys = ["playlistId", "channelTvgId", "startMillis"],
+  primaryKeys = ["playlistId", "sourceKey", "channelTvgId", "startMillis"],
   foreignKeys = [
     ForeignKey(
       entity = PlaylistEntity::class,

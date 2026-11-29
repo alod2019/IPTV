@@ -399,6 +399,34 @@ class DefaultPlaylistRepositoryTest {
   }
 
   @Test
+  fun overlappingEpgSources_keepIndependentProgramsWhenSourceIsDeleted() = runBlocking {
+    val epgRepository = createEpgRepository()
+    val m3u = "#EXTM3U url-tvg=\"${server.url("/embedded.xml")}\"\n" +
+      "#EXTINF:-1 tvg-id=\"News\",News\nhttps://streams.test/news.m3u8\n"
+    server.enqueue(MockResponse().setBody(m3u))
+    server.enqueue(MockResponse().setBody(guide("News", "Embedded")))
+    val imported = epgRepository.importUrl("Test", server.url("/list.m3u").toString(), confirmEpg = { true })
+    server.enqueue(MockResponse().setBody(guide("News", "Embedded")))
+    server.enqueue(MockResponse().setBody(guide("News", "External")))
+    epgRepository.addEpgSource(imported.playlistId, server.url("/external.xml").toString())
+
+    val overlappingPrograms = database.playlistDao().currentAndNextPrograms(imported.playlistId, 60_000L)
+
+    assertEquals(2, overlappingPrograms.size)
+    assertEquals(setOf("Embedded", "External"), overlappingPrograms.map { it.title }.toSet())
+    val source = epgRepository.observePlaylists().first().single().epgSources.single()
+    server.enqueue(MockResponse().setBody(guide("News", "Embedded")))
+    epgRepository.deleteEpgSource(source.id)
+
+    val remainingPrograms = database.playlistDao().currentAndNextPrograms(imported.playlistId, 60_000L)
+    assertEquals(listOf("Embedded"), remainingPrograms.map { it.title })
+    assertEquals(
+      "Embedded",
+      epgRepository.observeChannels(imported.playlistId).first().single().currentProgram?.title,
+    )
+  }
+
+  @Test
   fun deletingLastExternalEpgSource_removesItsPrograms() = runBlocking {
     val epgRepository = createEpgRepository()
     server.enqueue(MockResponse().setBody(playlist("News")))
