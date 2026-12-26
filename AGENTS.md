@@ -8,15 +8,15 @@ The application ID and Kotlin root package are `ru.alod.iptv`. `MainActivity` is
 
 ## Technology stack and configuration
 
-- **UI:** Jetpack Compose Material 3, Compose BOM `2026.09.00`; Media3 `PlayerView` is embedded with `AndroidView`.
+- **UI:** Jetpack Compose Material 3, Compose BOM `2026.12.00`; Media3 `PlayerView` is embedded with `AndroidView`.
 - **Architecture:** Compose UI, Android `ViewModel`, Kotlin `StateFlow`, repository interface, and manual dependency wiring through `AppContainer`/`IptvApplication`.
 - **Navigation:** Navigation 3 `1.2.2` with serializable `NavKey` destinations.
 - **Playlist loading:** OkHttp `5.5.1`, Storage Access Framework, and a custom line-oriented M3U parser.
 - **Persistence:** Room `2.8.5` using KSP `2.3.16`; KSP is required because AGP 9 built-in Kotlin is incompatible with `kapt`.
 - **Playback:** Media3 `1.11.2` ExoPlayer with HLS and DASH modules, with automatic fallback to libVLC `3.7.8` for unsupported stream formats and decoder failures.
-- **Images:** Coil 3 `3.6.3` with the OkHttp network module.
+- **Images:** Coil 3 `3.7.0` with the OkHttp network module.
 - **Build:** Gradle `9.8.1`, Android Gradle Plugin `9.4.1`, Kotlin `2.5.0`, Java 17.
-- **Android:** `compileSdk = 37`, `targetSdk = 37`, `minSdk = 24`.
+- **Android:** `compileSdk = 37.1`, `targetSdk = 37`, `minSdk = 24`.
 - **App version:** `versionCode = 1`, `versionName = "1.0"`.
 
 Versions belong in `gradle/libs.versions.toml`. Repositories are centralized in `settings.gradle.kts`; module build files must not declare repositories.
@@ -42,7 +42,7 @@ Visible strings are in `app/src/main/res/values/strings.xml`. There is no DI fra
 
 ## Build and run commands
 
-Run from the repository root with Java 17 and Android SDK API 37. `local.properties` supplies the machine-local SDK path.
+Run from the repository root with Java 17 and Android SDK API 37.1. `local.properties` supplies the machine-local SDK path.
 
 ```bash
 ./gradlew :app:assembleDebug
@@ -89,6 +89,6 @@ Local JVM tests cover M3U/EPG metadata parsing, XMLTV dates, multilingual fields
 - `./gradlew :app:testDebugUnitTest` passes: 28 tests, including conditional EPG confirmation state, external EPG source actions, libVLC fallback error classification, multilingual XMLTV fields, and the favorites/group filter interaction.
 - `ANDROID_SERIAL=<emulator-serial> ./gradlew :app:connectedDebugAndroidTest` passes on `Pixel_10_Pro` emulator: 59 tests, including real local and extensionless HLS playback, HTML and text stream types, avoided progressive probes, response closure when probing is cancelled, player lifecycle races and preserved user pause, stopped background traffic, live-edge and VOD-position resume, visible initialization errors and accessible back navigation, controller recovery, repeated probing on retry, double-retry protection, cancellable probe and stalled-buffering timeouts, synchronized player controls and dark system bars with automatic hiding, EPG confirmation choices and HTML-response cache preservation, external EPG source management, independent per-source updates and failure cache preservation, source statuses, embedded/external merging and deterministic source priority, overlapping source slots and source deletion, duplicate and invalid source URLs, duplicate channel identity across token rotation, last-channel selection during refresh, limited current/next SQL selection, navigation after returning from the player, preserved M3U channel order, automatic fallback and protection against repeated fallback, real libVLC playback after a native codec error, and real libVLC first-frame rendering with Media3 controls inside `PlayerView`.
 - `./gradlew :app:lintDebug`, `assembleDebug`, and `assembleRelease` pass.
-- Manual emulator verification covered URL import, Storage Access Framework file import, search, favorites, process-restart persistence, actual video rendering, landscape configuration change, and background/resume. Additional EPG verification used local M3U and XMLTV.gz files: enabled import displayed current/next programs, while ignored import made no EPG request.
+- Manual emulator verification covered URL import, Storage Access Framework file import, search, favorites, process-restart persistence, actual video rendering, landscape configuration change, and background/resume. Additional EPG verification used local M3U and XMLTV.gz files: enabled import displayed current/next programs, while ignored import made no EPG request. After the API 37.1, Compose BOM 2026.12.00, and Coil 3.7.0 update, manual verification also covered HTTP playlist import and refresh, XMLTV loading with current/next labels, and network logo rendering through Coil with the shared OkHttp client.
 - Release output is `app/build/outputs/apk/release/app-release.apk`; debug output is `app/build/outputs/apk/debug/app-debug.apk`.
-- Kotlin 2.5.0 reports three non-fatal warnings about unused `runCatching` return values in `XmlTvParser.kt`, `MainScreen.kt`, and `MainScreenViewModel.kt`. Compose BOM 2026.09.00 also deprecates the `createAndroidComposeRule` overload used in `NavigationTest.kt` and `MainScreenTest.kt` in favor of the v2 API with `StandardTestDispatcher`. Dependency-update warnings reported by lint were left unchanged to avoid unrelated upgrades.
+- Kotlin 2.5.0 reports three non-fatal warnings about unused `runCatching` return values in `XmlTvParser.kt`, `MainScreen.kt`, and `MainScreenViewModel.kt`. Compose BOM 2026.12.00 also deprecates the `createAndroidComposeRule` overload used in `NavigationTest.kt` and `MainScreenTest.kt` in favor of the v2 API with `StandardTestDispatcher`, and Material 3 1.5.0 deprecates the `ListItem` overload used in `MainScreen.kt`. Dependency-update warnings reported by lint were left unchanged to avoid unrelated upgrades.
