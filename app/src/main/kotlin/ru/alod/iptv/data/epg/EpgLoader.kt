@@ -25,7 +25,7 @@ class EpgLoader(
     try {
       client.newCall(request).execute().use { response ->
         if (!response.isSuccessful) throw PlaylistImportException(ImportError.HTTP)
-        val body = response.body ?: throw PlaylistImportException(ImportError.EMPTY)
+        val body = response.body
         BufferedInputStream(LimitedInputStream(body.byteStream(), MAXIMUM_COMPRESSED_BYTES)).use { compressed ->
           val content = if (compressed.isGzip()) GZIPInputStream(compressed) else compressed
           content.use {

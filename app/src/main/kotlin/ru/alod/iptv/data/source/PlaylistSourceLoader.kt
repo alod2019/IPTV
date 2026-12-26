@@ -28,7 +28,7 @@ class PlaylistSourceLoader(
     try {
       client.newCall(request).execute().use { response ->
         if (!response.isSuccessful) throw PlaylistImportException(ImportError.HTTP)
-        val body = response.body ?: throw PlaylistImportException(ImportError.EMPTY)
+        val body = response.body
         PlaylistDecoder.decode(body.byteStream().readLimited(maximumBytes))
       }
     } catch (exception: PlaylistImportException) {
