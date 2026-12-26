@@ -5,10 +5,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.abs
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
@@ -21,6 +25,7 @@ import okio.Buffer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -36,10 +41,14 @@ class PlayerViewModelTest {
   private lateinit var server: MockWebServer
   private var viewModelStore: ViewModelStore? = null
   private var activeViewModel: PlayerViewModel? = null
+  private val retryStreamAvailable = AtomicBoolean(false)
+  private val retryHeadRequests = AtomicInteger(0)
+  private var liveStartedNanos = 0L
 
   @Before
   fun setUp() {
     server = MockWebServer()
+    liveStartedNanos = System.nanoTime()
     val segment = InstrumentationRegistry.getInstrumentation().context.assets
       .open("hls/segment.ts").use { it.readBytes() }
     server.dispatcher = object : Dispatcher() {
@@ -51,6 +60,25 @@ class PlayerViewModelTest {
         "/live.m3u8" -> MockResponse()
           .setHeader("Content-Type", "application/vnd.apple.mpegurl")
           .setBody(hlsManifest())
+        "/live-background.m3u8" -> MockResponse()
+          .setHeader("Content-Type", "application/vnd.apple.mpegurl")
+          .setBody(liveHlsManifest())
+        "/vod.m3u8" -> MockResponse()
+          .setHeader("Content-Type", "application/vnd.apple.mpegurl")
+          .setBody(vodHlsManifest())
+        "/broken.m3u8" -> MockResponse()
+          .setHeader("Content-Type", "application/vnd.apple.mpegurl")
+          .setBody("Not an HLS manifest")
+        "/retry-stream" -> {
+          if (request.method == "HEAD") retryHeadRequests.incrementAndGet()
+          if (retryStreamAvailable.get()) {
+            MockResponse()
+              .setHeader("Content-Type", "application/vnd.apple.mpegurl")
+              .setBody(hlsManifest())
+          } else {
+            MockResponse().setResponseCode(503)
+          }
+        }
         "/slow" -> MockResponse()
           .setHeadersDelay(5, TimeUnit.SECONDS)
           .setHeader("Content-Type", "application/vnd.apple.mpegurl")
@@ -199,9 +227,129 @@ class PlayerViewModelTest {
     assertNull(viewModel.uiState.value.error)
   }
 
+  @Test
+  fun controllerRestart_clearsErrorAndRestoresTimeout() {
+    val viewModel = createViewModel(
+      DelayedRepository(channel("/stalled.m3u8"), CompletableDeferred(Unit)),
+      bufferingTimeoutMillis = 150,
+    )
+    InstrumentationRegistry.getInstrumentation().runOnMainSync { viewModel.resume() }
+    assertEquals(PlayerError.TIMEOUT, awaitError(viewModel))
+    val player = awaitPlayer(viewModel)
+
+    InstrumentationRegistry.getInstrumentation().runOnMainSync {
+      player.prepare()
+      player.play()
+      viewModel.pause()
+      viewModel.resume()
+    }
+
+    awaitCondition { viewModel.uiState.value.error == null }
+    InstrumentationRegistry.getInstrumentation().runOnMainSync {
+      assertTrue(player.playWhenReady)
+    }
+    assertEquals(PlayerError.TIMEOUT, awaitError(viewModel))
+  }
+
+  @Test
+  fun retry_recreatesPlayerAndProbesStreamAgain() {
+    val viewModel = createViewModel(
+      DelayedRepository(channel("/retry-stream"), CompletableDeferred(Unit)),
+    )
+    InstrumentationRegistry.getInstrumentation().runOnMainSync { viewModel.resume() }
+    assertEquals(PlayerError.NETWORK, awaitError(viewModel))
+    val previousPlayer = awaitPlayer(viewModel)
+    retryStreamAvailable.set(true)
+
+    InstrumentationRegistry.getInstrumentation().runOnMainSync { viewModel.retry() }
+
+    val player = awaitPlayer(viewModel)
+    assertNotSame(previousPlayer, player)
+    awaitReady(viewModel)
+    assertNull(viewModel.uiState.value.error)
+    assertEquals(2, retryHeadRequests.get())
+  }
+
+  @Test
+  fun retry_twice_startsOnlyOneChannelLoad() {
+    val repository = DelayedRepository(
+      channel(),
+      CompletableDeferred(Unit),
+      failure = IllegalStateException("Database unavailable"),
+    )
+    val viewModel = createViewModel(repository)
+    assertEquals(PlayerError.GENERIC, awaitError(viewModel))
+    repository.failure = null
+
+    InstrumentationRegistry.getInstrumentation().runOnMainSync {
+      viewModel.retry()
+      viewModel.retry()
+    }
+
+    awaitReady(viewModel)
+    assertEquals(2, repository.loadCount.get())
+  }
+
+  @Test
+  fun malformedManifest_showsUnsupportedError() {
+    val viewModel = createViewModel(
+      DelayedRepository(channel("/broken.m3u8"), CompletableDeferred(Unit)),
+    )
+    InstrumentationRegistry.getInstrumentation().runOnMainSync { viewModel.resume() }
+
+    assertEquals(PlayerError.UNSUPPORTED, awaitError(viewModel))
+  }
+
+  @Test
+  fun backgroundStop_stopsTrafficAndResumeReturnsToLive() {
+    val viewModel = createViewModel(
+      DelayedRepository(channel("/live-background.m3u8"), CompletableDeferred(Unit)),
+      backgroundStopDelayMillis = 100,
+    )
+    InstrumentationRegistry.getInstrumentation().runOnMainSync { viewModel.resume() }
+    awaitReady(viewModel)
+    InstrumentationRegistry.getInstrumentation().runOnMainSync { viewModel.pause() }
+    Thread.sleep(500)
+    val stoppedRequestCount = server.requestCount
+    Thread.sleep(300)
+    assertEquals(stoppedRequestCount, server.requestCount)
+
+    Thread.sleep(1_500)
+    InstrumentationRegistry.getInstrumentation().runOnMainSync { viewModel.resume() }
+
+    awaitReady(viewModel)
+    val positionAndDefault = livePositionAndDefault(viewModel)
+    assertTrue(abs(positionAndDefault.first - positionAndDefault.second) < 1_500)
+    assertTrue(server.requestCount > stoppedRequestCount)
+  }
+
+  @Test
+  fun backgroundStop_preservesVodPosition() {
+    val viewModel = createViewModel(
+      DelayedRepository(channel("/vod.m3u8"), CompletableDeferred(Unit)),
+      backgroundStopDelayMillis = 100,
+    )
+    InstrumentationRegistry.getInstrumentation().runOnMainSync { viewModel.resume() }
+    awaitReady(viewModel)
+    InstrumentationRegistry.getInstrumentation().runOnMainSync {
+      viewModel.uiState.value.player?.seekTo(5_000)
+      viewModel.pause()
+    }
+    Thread.sleep(300)
+
+    InstrumentationRegistry.getInstrumentation().runOnMainSync { viewModel.resume() }
+
+    awaitReady(viewModel)
+    InstrumentationRegistry.getInstrumentation().runOnMainSync {
+      val position = viewModel.uiState.value.player?.currentPosition ?: 0
+      assertTrue(abs(position - 5_000) < 1_000)
+    }
+  }
+
   private fun createViewModel(
     repository: PlaylistRepository,
     bufferingTimeoutMillis: Long = 30_000,
+    backgroundStopDelayMillis: Long = 5_000,
   ): PlayerViewModel {
     val application = ApplicationProvider.getApplicationContext<Application>()
     val store = ViewModelStore()
@@ -217,7 +365,8 @@ class PlayerViewModelTest {
             repository,
             CHANNEL_ID,
             StreamMediaItemFactory(OkHttpClient()),
-            bufferingTimeoutMillis,
+            bufferingTimeoutMillis = bufferingTimeoutMillis,
+            backgroundStopDelayMillis = backgroundStopDelayMillis,
           ) as T
         },
       )[PlayerViewModel::class.java]
@@ -244,6 +393,41 @@ class PlayerViewModelTest {
     throw AssertionError("Playback error was not shown")
   }
 
+  private fun awaitReady(viewModel: PlayerViewModel) {
+    awaitCondition {
+      var isReady = false
+      InstrumentationRegistry.getInstrumentation().runOnMainSync {
+        isReady = viewModel.uiState.value.player?.playbackState == Player.STATE_READY &&
+          viewModel.uiState.value.error == null
+      }
+      isReady
+    }
+  }
+
+  private fun awaitCondition(condition: () -> Boolean) {
+    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+    while (System.nanoTime() < deadline) {
+      if (condition()) return
+      Thread.sleep(25)
+    }
+    throw AssertionError("Condition was not met")
+  }
+
+  private fun livePositionAndDefault(viewModel: PlayerViewModel): Pair<Long, Long> {
+    var position = 0L
+    var defaultPosition = 0L
+    InstrumentationRegistry.getInstrumentation().runOnMainSync {
+      val player = viewModel.uiState.value.player
+      val timeline = player?.currentTimeline
+      if (player != null && timeline != null && !timeline.isEmpty) {
+        val window = timeline.getWindow(player.currentMediaItemIndex, Timeline.Window())
+        position = player.currentPosition
+        defaultPosition = window.defaultPositionMs
+      }
+    }
+    return position to defaultPosition
+  }
+
   private fun channel(path: String = "/live.m3u8") = Channel(
     id = CHANNEL_ID,
     playlistId = 1,
@@ -266,6 +450,30 @@ class PlayerViewModelTest {
     appendLine("#EXT-X-ENDLIST")
   }.trimEnd()
 
+  private fun liveHlsManifest(): String = buildString {
+    val elapsedSeconds = TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - liveStartedNanos)
+    appendLine("#EXTM3U")
+    appendLine("#EXT-X-VERSION:3")
+    appendLine("#EXT-X-TARGETDURATION:1")
+    appendLine("#EXT-X-MEDIA-SEQUENCE:${100 + elapsedSeconds}")
+    repeat(8) {
+      appendLine("#EXTINF:1.0,")
+      appendLine(server.url("/segment.ts"))
+    }
+  }.trimEnd()
+
+  private fun vodHlsManifest(): String = buildString {
+    appendLine("#EXTM3U")
+    appendLine("#EXT-X-VERSION:3")
+    appendLine("#EXT-X-TARGETDURATION:1")
+    appendLine("#EXT-X-MEDIA-SEQUENCE:0")
+    repeat(30) {
+      appendLine("#EXTINF:1.0,")
+      appendLine(server.url("/segment.ts"))
+    }
+    appendLine("#EXT-X-ENDLIST")
+  }.trimEnd()
+
   private companion object {
     const val CHANNEL_ID = 1L
   }
@@ -276,6 +484,8 @@ private class DelayedRepository(
   private val channelLoaded: CompletableDeferred<Unit>,
   var failure: Throwable? = null,
 ) : PlaylistRepository {
+  val loadCount = AtomicInteger(0)
+
   override fun observePlaylists(): Flow<List<Playlist>> = emptyFlow()
 
   override fun observeChannels(playlistId: Long): Flow<List<Channel>> = emptyFlow()
@@ -305,6 +515,7 @@ private class DelayedRepository(
   override suspend fun setLastChannel(playlistId: Long, channelId: Long) = Unit
 
   override suspend fun getChannel(channelId: Long): Channel {
+    loadCount.incrementAndGet()
     channelLoaded.await()
     failure?.let { throw it }
     return channel

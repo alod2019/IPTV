@@ -87,8 +87,12 @@ class DefaultPlaylistRepository(
       .groupBy(ProgramEntity::channelTvgId)
     channels.map { channel ->
       val channelPrograms = channel.tvgId?.let(programsByChannel::get).orEmpty()
-      val current = channelPrograms.firstOrNull { it.startMillis <= now && it.endMillis > now }
-      val next = channelPrograms.firstOrNull { it.startMillis > now }
+      val current = channelPrograms
+        .filter { it.startMillis <= now && it.endMillis > now }
+        .minWithOrNull(programSourceComparator)
+      val next = channelPrograms
+        .filter { it.startMillis > now }
+        .minWithOrNull(programSourceComparator)
       toChannel(channel, current, next)
     }
   }
@@ -400,5 +404,9 @@ class DefaultPlaylistRepository(
   private companion object {
     const val DEFAULT_PLAYLIST_NAME = "IPTV"
     const val EMBEDDED_EPG_SOURCE_KEY = "embedded"
+    val programSourceComparator = compareBy<ProgramEntity>(
+      { it.sourceKey != EMBEDDED_EPG_SOURCE_KEY },
+      { it.sourceKey.substringAfter(':').toLongOrNull() ?: Long.MAX_VALUE },
+    )
   }
 }

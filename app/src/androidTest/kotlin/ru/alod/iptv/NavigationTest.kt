@@ -1,5 +1,7 @@
 package ru.alod.iptv
 
+import android.view.View
+import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
@@ -10,11 +12,13 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.Dispatcher
@@ -27,6 +31,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import ru.alod.iptv.ui.player.PlayerScreen
 
 class NavigationTest {
   @get:Rule
@@ -108,10 +113,24 @@ class NavigationTest {
 
     composeTestRule.onNodeWithText("First").assertIsDisplayed()
     composeTestRule.waitUntil { systemBarsVisible() }
-    composeTestRule.waitUntil(timeoutMillis = 7_000) {
+    assertTrue(usesDarkSystemBars())
+    assertTrue(controllerBottomMargin() > 0)
+    composeTestRule.waitUntil(timeoutMillis = 10_000) {
       composeTestRule.onAllNodesWithText("First").fetchSemanticsNodes().isEmpty()
     }
     composeTestRule.waitUntil { !systemBarsVisible() }
+  }
+
+  @Test
+  fun initializationError_backReturnsFromPlayer() {
+    val backCalled = AtomicBoolean(false)
+    composeTestRule.setContent {
+      PlayerScreen(channelId = Long.MAX_VALUE, onBack = { backCalled.set(true) })
+    }
+
+    composeTestRule.onNodeWithText("Назад").assertIsDisplayed().performClick()
+
+    assertTrue(backCalled.get())
   }
 
   private fun waitForDisplayedChannel(name: String) {
@@ -129,6 +148,27 @@ class NavigationTest {
         insets.isVisible(WindowInsetsCompat.Type.navigationBars())
     }
     return visible
+  }
+
+  private fun usesDarkSystemBars(): Boolean {
+    var usesDarkBars = false
+    InstrumentationRegistry.getInstrumentation().runOnMainSync {
+      val controller = WindowCompat.getInsetsController(
+        composeTestRule.activity.window,
+        composeTestRule.activity.window.decorView,
+      )
+      usesDarkBars = !controller.isAppearanceLightStatusBars && !controller.isAppearanceLightNavigationBars
+    }
+    return usesDarkBars
+  }
+
+  private fun controllerBottomMargin(): Int {
+    var margin = 0
+    InstrumentationRegistry.getInstrumentation().runOnMainSync {
+      val bottomBar = composeTestRule.activity.findViewById<View>(androidx.media3.ui.R.id.exo_bottom_bar)
+      margin = (bottomBar?.layoutParams as? ViewGroup.MarginLayoutParams)?.bottomMargin ?: 0
+    }
+    return margin
   }
 
   private fun playlist(): String = """

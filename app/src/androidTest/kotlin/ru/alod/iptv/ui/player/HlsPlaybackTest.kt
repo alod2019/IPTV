@@ -56,6 +56,12 @@ class HlsPlaybackTest {
         "/body-hls" -> MockResponse()
           .setHeader("Content-Type", "application/octet-stream")
           .apply { if (request.method != "HEAD") setBody(hlsManifest()) }
+        "/html-hls" -> MockResponse()
+          .setHeader("Content-Type", "text/html; charset=utf-8")
+          .apply { if (request.method != "HEAD") setBody(hlsManifest()) }
+        "/text-hls" -> MockResponse()
+          .setHeader("Content-Type", "text/x-mpegurl")
+          .setBody(hlsManifest())
         "/progressive" -> MockResponse()
           .setHeader("Content-Type", "video/mp2t")
           .setBody(Buffer().write(segment))
@@ -112,6 +118,26 @@ class HlsPlaybackTest {
   }
 
   @Test
+  fun htmlContentType_isSniffedFromBody() {
+    val mediaItem = runBlocking {
+      StreamMediaItemFactory(OkHttpClient()).create(server.url("/html-hls").toString())
+    }
+
+    assertEquals(2, server.requestCount)
+    assertEquals(MimeTypes.APPLICATION_M3U8, mediaItem.localConfiguration?.mimeType)
+  }
+
+  @Test
+  fun textHlsContentType_isRecognized() {
+    val mediaItem = runBlocking {
+      StreamMediaItemFactory(OkHttpClient()).create(server.url("/text-hls").toString())
+    }
+
+    assertEquals(1, server.requestCount)
+    assertEquals(MimeTypes.APPLICATION_M3U8, mediaItem.localConfiguration?.mimeType)
+  }
+
+  @Test
   fun progressiveContentType_doesNotCauseGetProbe() {
     val mediaItem = runBlocking {
       StreamMediaItemFactory(OkHttpClient()).create(server.url("/progressive").toString())
@@ -121,6 +147,26 @@ class HlsPlaybackTest {
     assertEquals(1, server.requestCount)
     val request = server.takeRequest(1, TimeUnit.SECONDS)
     assertEquals("HEAD", request?.method)
+  }
+
+  @Test
+  fun knownProgressiveExtension_doesNotCauseProbe() {
+    val mediaItem = runBlocking {
+      StreamMediaItemFactory(OkHttpClient()).create(server.url("/segment.ts").toString())
+    }
+
+    assertNull(mediaItem.localConfiguration?.mimeType)
+    assertEquals(0, server.requestCount)
+  }
+
+  @Test
+  fun probe_usesConfiguredUserAgent() {
+    runBlocking {
+      StreamMediaItemFactory(OkHttpClient(), "IPTV-Test").create(server.url("/live").toString())
+    }
+
+    val request = server.takeRequest(1, TimeUnit.SECONDS)
+    assertEquals("IPTV-Test", request?.getHeader("User-Agent"))
   }
 
   @Test

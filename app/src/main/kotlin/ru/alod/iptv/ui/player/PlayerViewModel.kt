@@ -8,6 +8,7 @@ import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.PlaybackException
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.MediaSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
@@ -24,24 +25,41 @@ class PlayerViewModel(
   private val repository: PlaylistRepository,
   private val channelId: Long,
   private val mediaItemFactory: StreamMediaItemFactory,
+  private val mediaSourceFactory: MediaSource.Factory? = null,
   private val bufferingTimeoutMillis: Long = DEFAULT_BUFFERING_TIMEOUT_MILLIS,
+  private val backgroundStopDelayMillis: Long = DEFAULT_BACKGROUND_STOP_DELAY_MILLIS,
 ) : AndroidViewModel(application) {
   private val _uiState = MutableStateFlow(PlayerUiState())
   val uiState: StateFlow<PlayerUiState> = _uiState
   private var exoPlayer: ExoPlayer? = null
   private var bufferingTimeoutJob: Job? = null
+  private var backgroundStopJob: Job? = null
   private var isForeground = false
   private var userWantsPlayback = true
   private var isApplyingLifecycleState = false
+  private var hasBeenInBackground = false
+  private var returnToLiveWhenReady = false
+  private var isRecoveringBehindLiveWindow = false
+  private var isAudioFocusLost = false
 
   private val listener = object : Player.Listener {
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+      if (playWhenReady) {
+        isAudioFocusLost = false
+      } else if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS) {
+        isAudioFocusLost = true
+      }
       if (isForeground && !isApplyingLifecycleState &&
-        reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST
+        (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST ||
+          reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY)
       ) {
         userWantsPlayback = playWhenReady
       }
-      if (playWhenReady && isForeground && userWantsPlayback &&
+      _uiState.value = _uiState.value.copy(
+        isBuffering = playWhenReady && exoPlayer?.playbackState == Player.STATE_BUFFERING,
+        isPlaybackRequested = playWhenReady,
+      )
+      if (playWhenReady && isForeground && userWantsPlayback && !isAudioFocusLost &&
         exoPlayer?.playbackState == Player.STATE_BUFFERING
       ) {
         scheduleBufferingTimeout()
@@ -51,8 +69,20 @@ class PlayerViewModel(
     }
 
     override fun onPlaybackStateChanged(playbackState: Int) {
-      _uiState.value = _uiState.value.copy(isBuffering = playbackState == Player.STATE_BUFFERING)
-      if (playbackState == Player.STATE_BUFFERING && isForeground && userWantsPlayback) {
+      if (playbackState == Player.STATE_READY) {
+        isRecoveringBehindLiveWindow = false
+        exoPlayer?.let(::seekToLiveIfPossible)
+      }
+      _uiState.value = _uiState.value.copy(
+        isBuffering = playbackState == Player.STATE_BUFFERING && exoPlayer?.playWhenReady == true,
+        isPlaybackRequested = exoPlayer?.playWhenReady == true,
+        error = if (playbackState == Player.STATE_BUFFERING || playbackState == Player.STATE_READY) {
+          null
+        } else {
+          _uiState.value.error
+        },
+      )
+      if (playbackState == Player.STATE_BUFFERING && isForeground && userWantsPlayback && !isAudioFocusLost) {
         scheduleBufferingTimeout()
       } else {
         bufferingTimeoutJob?.cancel()
@@ -61,11 +91,18 @@ class PlayerViewModel(
 
     override fun onPlayerError(error: PlaybackException) {
       bufferingTimeoutJob?.cancel()
-      _uiState.value = _uiState.value.copy(
-        isLoading = false,
-        isBuffering = false,
-        error = error.toPlayerError(),
-      )
+      if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW &&
+        !isRecoveringBehindLiveWindow
+      ) {
+        recoverFromBehindLiveWindow()
+      } else {
+        isRecoveringBehindLiveWindow = false
+        _uiState.value = _uiState.value.copy(
+          isLoading = false,
+          isBuffering = false,
+          error = error.toPlayerError(),
+        )
+      }
     }
   }
 
@@ -97,43 +134,64 @@ class PlayerViewModel(
   }
 
   fun resume() {
+    returnToLiveWhenReady = returnToLiveWhenReady || hasBeenInBackground
+    hasBeenInBackground = false
     isForeground = true
-    if (_uiState.value.error == null && userWantsPlayback) {
-      exoPlayer?.setPlayWhenReadyFromLifecycle(true)
-      if (exoPlayer?.playbackState == Player.STATE_BUFFERING) scheduleBufferingTimeout()
+    backgroundStopJob?.cancel()
+    val player = exoPlayer
+    if (_uiState.value.error == null) {
+      player?.let(::seekToLiveIfPossible)
+      if (userWantsPlayback && !isAudioFocusLost) {
+        if (player?.playbackState == Player.STATE_IDLE) player.prepare()
+        player?.setPlayWhenReadyFromLifecycle(true)
+        if (player?.playbackState == Player.STATE_BUFFERING) scheduleBufferingTimeout()
+      }
     }
   }
 
   fun pause() {
     isForeground = false
+    hasBeenInBackground = true
     bufferingTimeoutJob?.cancel()
     exoPlayer?.setPlayWhenReadyFromLifecycle(false)
+    scheduleBackgroundStop()
   }
 
   fun retry() {
+    if (_uiState.value.error == null) return
     bufferingTimeoutJob?.cancel()
+    backgroundStopJob?.cancel()
     userWantsPlayback = true
-    val player = exoPlayer
-    if (player == null) {
-      _uiState.value = _uiState.value.copy(error = null, isLoading = true, isBuffering = false)
-      viewModelScope.launch { loadChannelWithTimeout() }
-      return
-    }
-    _uiState.value = _uiState.value.copy(error = null, isBuffering = true)
-    try {
-      player.prepare()
-      player.setPlayWhenReadyFromLifecycle(isForeground)
-    } catch (_: Exception) {
-      showInitializationError()
-    }
+    isAudioFocusLost = false
+    returnToLiveWhenReady = false
+    isRecoveringBehindLiveWindow = false
+    releasePlayer()
+    _uiState.value = _uiState.value.copy(
+      player = null,
+      error = null,
+      isLoading = true,
+      isBuffering = false,
+      isPlaybackRequested = false,
+    )
+    viewModelScope.launch { loadChannelWithTimeout() }
   }
 
   private suspend fun createPlayer(channel: Channel) {
     val mediaItem = mediaItemFactory.create(channel.streamUrl)
-    exoPlayer?.release()
-    val player = ExoPlayer.Builder(getApplication()).build()
+    releasePlayer()
+    val playerBuilder = ExoPlayer.Builder(getApplication())
+    mediaSourceFactory?.let(playerBuilder::setMediaSourceFactory)
+    val player = playerBuilder.build()
     exoPlayer = player
-    _uiState.value = PlayerUiState(channel = channel, player = player, isLoading = false, isBuffering = true)
+    isRecoveringBehindLiveWindow = false
+    isAudioFocusLost = false
+    _uiState.value = PlayerUiState(
+      channel = channel,
+      player = player,
+      isLoading = false,
+      isBuffering = true,
+      isPlaybackRequested = isForeground && userWantsPlayback,
+    )
     player.apply {
       setAudioAttributes(
         AudioAttributes.Builder()
@@ -148,13 +206,46 @@ class PlayerViewModel(
       prepare()
       setPlayWhenReadyFromLifecycle(isForeground && userWantsPlayback)
     }
+    if (!isForeground) scheduleBackgroundStop()
+  }
+
+  private fun recoverFromBehindLiveWindow() {
+    val player = exoPlayer ?: return
+    isRecoveringBehindLiveWindow = true
+    returnToLiveWhenReady = false
+    try {
+      player.seekToDefaultPosition()
+      player.prepare()
+      player.setPlayWhenReadyFromLifecycle(isForeground && userWantsPlayback && !isAudioFocusLost)
+      if (!isForeground) scheduleBackgroundStop()
+    } catch (_: Exception) {
+      showInitializationError()
+    }
+  }
+
+  private fun seekToLiveIfPossible(player: ExoPlayer) {
+    if (!returnToLiveWhenReady || player.currentTimeline.isEmpty) return
+    returnToLiveWhenReady = false
+    if (player.isCurrentMediaItemLive) player.seekToDefaultPosition()
+  }
+
+  private fun scheduleBackgroundStop() {
+    backgroundStopJob?.cancel()
+    backgroundStopJob = viewModelScope.launch {
+      delay(backgroundStopDelayMillis)
+      if (!isForeground) {
+        returnToLiveWhenReady = true
+        exoPlayer?.stop()
+        _uiState.value = _uiState.value.copy(isBuffering = false)
+      }
+    }
   }
 
   private fun scheduleBufferingTimeout() {
     bufferingTimeoutJob?.cancel()
     bufferingTimeoutJob = viewModelScope.launch {
       delay(bufferingTimeoutMillis)
-      if (isForeground && userWantsPlayback && exoPlayer?.playWhenReady == true &&
+      if (isForeground && userWantsPlayback && !isAudioFocusLost && exoPlayer?.playWhenReady == true &&
         exoPlayer?.playbackState == Player.STATE_BUFFERING && _uiState.value.error == null
       ) {
         exoPlayer?.stop()
@@ -163,15 +254,21 @@ class PlayerViewModel(
     }
   }
 
-  private fun showInitializationError(error: PlayerError = PlayerError.GENERIC) {
-    bufferingTimeoutJob?.cancel()
+  private fun releasePlayer() {
     exoPlayer?.removeListener(listener)
     exoPlayer?.release()
     exoPlayer = null
+  }
+
+  private fun showInitializationError(error: PlayerError = PlayerError.GENERIC) {
+    bufferingTimeoutJob?.cancel()
+    backgroundStopJob?.cancel()
+    releasePlayer()
     _uiState.value = _uiState.value.copy(
       player = null,
       isLoading = false,
       isBuffering = false,
+      isPlaybackRequested = false,
       error = error,
     )
   }
@@ -194,21 +291,28 @@ class PlayerViewModel(
     PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
     -> PlayerError.TIMEOUT
     PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+    PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
     PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
+    PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
+    PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
+    PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+    PlaybackException.ERROR_CODE_DECODING_FAILED,
+    PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+    PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
     -> PlayerError.UNSUPPORTED
     else -> PlayerError.GENERIC
   }
 
   override fun onCleared() {
     bufferingTimeoutJob?.cancel()
-    exoPlayer?.removeListener(listener)
-    exoPlayer?.release()
-    exoPlayer = null
+    backgroundStopJob?.cancel()
+    releasePlayer()
     super.onCleared()
   }
 
   private companion object {
     const val DEFAULT_BUFFERING_TIMEOUT_MILLIS = 30_000L
+    const val DEFAULT_BACKGROUND_STOP_DELAY_MILLIS = 5_000L
   }
 }
 
@@ -217,6 +321,7 @@ data class PlayerUiState(
   val player: Player? = null,
   val isLoading: Boolean = true,
   val isBuffering: Boolean = false,
+  val isPlaybackRequested: Boolean = false,
   val error: PlayerError? = null,
 )
 

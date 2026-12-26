@@ -414,6 +414,10 @@ class DefaultPlaylistRepositoryTest {
 
     assertEquals(2, overlappingPrograms.size)
     assertEquals(setOf("Embedded", "External"), overlappingPrograms.map { it.title }.toSet())
+    assertEquals(
+      "Embedded",
+      epgRepository.observeChannels(imported.playlistId).first().single().currentProgram?.title,
+    )
     val source = epgRepository.observePlaylists().first().single().epgSources.single()
     server.enqueue(MockResponse().setBody(guide("News", "Embedded")))
     epgRepository.deleteEpgSource(source.id)

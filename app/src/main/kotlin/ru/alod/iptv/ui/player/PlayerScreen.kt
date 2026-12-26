@@ -1,7 +1,13 @@
 package ru.alod.iptv.ui.player
 
+import android.graphics.Color as AndroidColor
 import android.view.View
+import android.view.ViewGroup
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
+import androidx.activity.enableEdgeToEdge
 import androidx.media3.common.util.UnstableApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -18,6 +24,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -36,9 +43,11 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.updateLayoutParams
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -63,13 +72,18 @@ fun PlayerScreen(
         application.container.repository,
         channelId,
         application.container.mediaItemFactory,
+        application.container.mediaSourceFactory,
       )
     }
   },
 ) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
+  BackHandler {
+    viewModel.pause()
+    onBack()
+  }
   val lifecycleOwner = LocalLifecycleOwner.current
-  val activity = LocalActivity.current
+  val activity = LocalActivity.current as? ComponentActivity
   var areControlsVisible by remember { mutableStateOf(false) }
   var resizeMode by rememberSaveable { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
 
@@ -89,10 +103,17 @@ fun PlayerScreen(
   }
 
   DisposableEffect(activity) {
+    activity?.enableEdgeToEdge(
+      statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+      navigationBarStyle = SystemBarStyle.dark(AndroidColor.BLACK),
+    )
     val window = activity?.window
     val controller = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
     controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-    onDispose { controller?.show(WindowInsetsCompat.Type.systemBars()) }
+    onDispose {
+      controller?.show(WindowInsetsCompat.Type.systemBars())
+      activity?.enableEdgeToEdge()
+    }
   }
 
   LaunchedEffect(activity, areControlsVisible) {
@@ -110,7 +131,7 @@ fun PlayerScreen(
       modifier = Modifier.fillMaxSize(),
       factory = { context ->
         PlayerView(context).apply {
-          keepScreenOn = true
+          keepScreenOn = false
           useController = true
           controllerAutoShow = false
           setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
@@ -119,11 +140,22 @@ fun PlayerScreen(
               areControlsVisible = visibility == View.VISIBLE
             },
           )
+          ViewCompat.setOnApplyWindowInsetsListener(this) { view, insets ->
+            val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            view.findViewById<View>(androidx.media3.ui.R.id.exo_bottom_bar)
+              ?.updateLayoutParams<ViewGroup.MarginLayoutParams> {
+                leftMargin = systemBars.left
+                rightMargin = systemBars.right
+                bottomMargin = systemBars.bottom
+              }
+            insets
+          }
         }
       },
       update = { view ->
         view.player = state.player
         view.resizeMode = resizeMode
+        view.keepScreenOn = state.isPlaybackRequested && state.error == null
       },
       onRelease = { view -> view.player = null },
     )
@@ -132,7 +164,10 @@ fun PlayerScreen(
         modifier = Modifier.align(Alignment.TopCenter),
         title = { Text(state.channel?.name ?: stringResource(R.string.app_name)) },
         navigationIcon = {
-          IconButton(onClick = onBack) {
+          IconButton(onClick = {
+            viewModel.pause()
+            onBack()
+          }) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
           }
         },
@@ -149,6 +184,9 @@ fun PlayerScreen(
         },
         colors = TopAppBarDefaults.topAppBarColors(
           containerColor = Color.Black.copy(alpha = 0.65f),
+          titleContentColor = Color.White,
+          navigationIconContentColor = Color.White,
+          actionIconContentColor = Color.White,
         ),
       )
     }
@@ -164,6 +202,10 @@ fun PlayerScreen(
         if (error != PlayerError.NOT_FOUND) {
           Button(onClick = viewModel::retry) { Text(stringResource(R.string.retry)) }
         }
+        TextButton(onClick = {
+          viewModel.pause()
+          onBack()
+        }) { Text(stringResource(R.string.back)) }
       }
     }
   }
