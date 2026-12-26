@@ -8,6 +8,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.enableEdgeToEdge
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -54,6 +55,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import org.videolan.libvlc.util.VLCVideoLayout
 import ru.alod.iptv.IptvApplication
 import ru.alod.iptv.R
 
@@ -73,6 +75,7 @@ fun PlayerScreen(
         channelId,
         application.container.mediaItemFactory,
         application.container.mediaSourceFactory,
+        libVlcPlayerFactory = application.container.libVlcPlayerFactory,
       )
     }
   },
@@ -153,11 +156,11 @@ fun PlayerScreen(
         }
       },
       update = { view ->
-        view.player = state.player
+        view.bindPlayer(state.player, resizeMode)
         view.resizeMode = resizeMode
         view.keepScreenOn = state.isPlaybackRequested && state.error == null
       },
-      onRelease = { view -> view.player = null },
+      onRelease = { view -> view.bindPlayer(null, resizeMode) },
     )
     if (areControlsVisible) {
       CenterAlignedTopAppBar(
@@ -208,6 +211,33 @@ fun PlayerScreen(
         }) { Text(stringResource(R.string.back)) }
       }
     }
+  }
+}
+
+private const val LIBVLC_LAYOUT_TAG = "libvlc_video_layout"
+
+@androidx.annotation.OptIn(markerClass = [UnstableApi::class])
+private fun PlayerView.bindPlayer(player: Player?, resizeMode: Int) {
+  val contentFrame = findViewById<AspectRatioFrameLayout>(androidx.media3.ui.R.id.exo_content_frame)
+  val previousLayout = contentFrame?.findViewWithTag<VLCVideoLayout>(LIBVLC_LAYOUT_TAG)
+  if (this.player !== player && previousLayout != null) {
+    (this.player as? LibVlcPlayer)?.detachVideoLayout(previousLayout)
+  }
+  this.player = player
+  if (player is LibVlcPlayer && contentFrame != null) {
+    val layout = previousLayout ?: VLCVideoLayout(context).apply {
+      tag = LIBVLC_LAYOUT_TAG
+      layoutParams = ViewGroup.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        ViewGroup.LayoutParams.MATCH_PARENT,
+      )
+      setOnClickListener { this@bindPlayer.performClick() }
+      contentFrame.addView(this)
+    }
+    player.attachVideoLayout(layout)
+    player.setResizeMode(resizeMode)
+  } else if (previousLayout != null) {
+    contentFrame.removeView(previousLayout)
   }
 }
 

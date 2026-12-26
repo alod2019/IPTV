@@ -1,14 +1,22 @@
 package ru.alod.iptv.ui.player
 
 import android.app.Application
+import android.os.Looper
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.SimpleBasePlayer
 import androidx.media3.common.Timeline
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -69,6 +77,9 @@ class PlayerViewModelTest {
         "/broken.m3u8" -> MockResponse()
           .setHeader("Content-Type", "application/vnd.apple.mpegurl")
           .setBody("Not an HLS manifest")
+        "/unsupported.m3u8" -> MockResponse()
+          .setHeader("Content-Type", "application/vnd.apple.mpegurl")
+          .setBody(hlsManifest())
         "/retry-stream" -> {
           if (request.method == "HEAD") retryHeadRequests.incrementAndGet()
           if (retryStreamAvailable.get()) {
@@ -301,6 +312,101 @@ class PlayerViewModelTest {
   }
 
   @Test
+  fun unsupportedStream_realLibVlcPlaysHls() {
+    val viewModel = createViewModel(
+      DelayedRepository(channel("/unsupported.m3u8"), CompletableDeferred(Unit)),
+      nativePlayerFactory = { FakePlayer(PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED) },
+    )
+    InstrumentationRegistry.getInstrumentation().runOnMainSync { viewModel.resume() }
+
+    awaitCondition { viewModel.uiState.value.player is LibVlcPlayer }
+    awaitReady(viewModel)
+
+    assertNull(viewModel.uiState.value.error)
+  }
+
+  @Test
+  fun unsupportedCodecError_switchesToLibVlc() {
+    val nativePlayer = FakePlayer(PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED)
+    val libVlcPlayer = FakePlayer()
+    val libVlcCreations = AtomicInteger(0)
+    val viewModel = createViewModel(
+      DelayedRepository(channel(), CompletableDeferred(Unit)),
+      nativePlayerFactory = { nativePlayer },
+      libVlcPlayerFactory = {
+        libVlcCreations.incrementAndGet()
+        libVlcPlayer
+      },
+    )
+    InstrumentationRegistry.getInstrumentation().runOnMainSync { viewModel.resume() }
+
+    awaitCondition { viewModel.uiState.value.player === libVlcPlayer }
+
+    assertTrue(nativePlayer.released)
+    assertEquals(1, libVlcCreations.get())
+    assertNull(viewModel.uiState.value.error)
+    InstrumentationRegistry.getInstrumentation().runOnMainSync {
+      assertTrue(libVlcPlayer.playWhenReady)
+    }
+  }
+
+  @Test
+  fun libVlcError_doesNotStartAnotherFallback() {
+    val nativePlayer = FakePlayer(PlaybackException.ERROR_CODE_DECODER_INIT_FAILED)
+    val libVlcPlayer = FakePlayer()
+    val libVlcCreations = AtomicInteger(0)
+    val viewModel = createViewModel(
+      DelayedRepository(channel(), CompletableDeferred(Unit)),
+      nativePlayerFactory = { nativePlayer },
+      libVlcPlayerFactory = {
+        libVlcCreations.incrementAndGet()
+        libVlcPlayer
+      },
+    )
+    InstrumentationRegistry.getInstrumentation().runOnMainSync { viewModel.resume() }
+    awaitCondition { viewModel.uiState.value.player === libVlcPlayer }
+
+    InstrumentationRegistry.getInstrumentation().runOnMainSync {
+      libVlcPlayer.fail(PlaybackException.ERROR_CODE_DECODING_FAILED)
+    }
+
+    assertEquals(PlayerError.UNSUPPORTED, awaitError(viewModel))
+    assertEquals(1, libVlcCreations.get())
+  }
+
+  @Test
+  fun networkError_doesNotStartLibVlc() {
+    val nativePlayer = FakePlayer(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED)
+    val libVlcCreations = AtomicInteger(0)
+    val viewModel = createViewModel(
+      DelayedRepository(channel(), CompletableDeferred(Unit)),
+      nativePlayerFactory = { nativePlayer },
+      libVlcPlayerFactory = {
+        libVlcCreations.incrementAndGet()
+        FakePlayer()
+      },
+    )
+    InstrumentationRegistry.getInstrumentation().runOnMainSync { viewModel.resume() }
+
+    assertEquals(PlayerError.NETWORK, awaitError(viewModel))
+    assertEquals(0, libVlcCreations.get())
+    assertTrue(viewModel.uiState.value.player === nativePlayer)
+  }
+
+  @Test
+  fun libVlcInitializationFailure_showsUnsupportedError() {
+    val viewModel = createViewModel(
+      DelayedRepository(channel(), CompletableDeferred(Unit)),
+      nativePlayerFactory = { FakePlayer(PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED) },
+      libVlcPlayerFactory = { throw UnsatisfiedLinkError("libvlc unavailable") },
+    )
+    InstrumentationRegistry.getInstrumentation().runOnMainSync { viewModel.resume() }
+
+    assertEquals(PlayerError.UNSUPPORTED, awaitError(viewModel))
+    assertNull(viewModel.uiState.value.player)
+  }
+
+  @Test
   fun backgroundStop_stopsTrafficAndResumeReturnsToLive() {
     val viewModel = createViewModel(
       DelayedRepository(channel("/live-background.m3u8"), CompletableDeferred(Unit)),
@@ -350,6 +456,8 @@ class PlayerViewModelTest {
     repository: PlaylistRepository,
     bufferingTimeoutMillis: Long = 30_000,
     backgroundStopDelayMillis: Long = 5_000,
+    nativePlayerFactory: (Application) -> Player = { ExoPlayer.Builder(it).build() },
+    libVlcPlayerFactory: (Application) -> Player = { LibVlcPlayer(it) },
   ): PlayerViewModel {
     val application = ApplicationProvider.getApplicationContext<Application>()
     val store = ViewModelStore()
@@ -365,6 +473,8 @@ class PlayerViewModelTest {
             repository,
             CHANNEL_ID,
             StreamMediaItemFactory(OkHttpClient()),
+            nativePlayerFactory = { nativePlayerFactory(application) },
+            libVlcPlayerFactory = { libVlcPlayerFactory(application) },
             bufferingTimeoutMillis = bufferingTimeoutMillis,
             backgroundStopDelayMillis = backgroundStopDelayMillis,
           ) as T
@@ -476,6 +586,93 @@ class PlayerViewModelTest {
 
   private companion object {
     const val CHANNEL_ID = 1L
+  }
+}
+
+@androidx.annotation.OptIn(markerClass = [UnstableApi::class])
+private class FakePlayer(
+  private val prepareErrorCode: Int? = null,
+) : SimpleBasePlayer(Looper.getMainLooper()) {
+  private var state = State.Builder()
+    .setAvailableCommands(
+      Player.Commands.Builder()
+        .addAll(
+          Player.COMMAND_PLAY_PAUSE,
+          Player.COMMAND_PREPARE,
+          Player.COMMAND_STOP,
+          Player.COMMAND_SET_MEDIA_ITEM,
+          Player.COMMAND_GET_CURRENT_MEDIA_ITEM,
+          Player.COMMAND_GET_TIMELINE,
+          Player.COMMAND_RELEASE,
+        )
+        .build(),
+    )
+    .build()
+  var released = false
+    private set
+
+  override fun getState(): State = state
+
+  override fun handleSetMediaItems(
+    mediaItems: MutableList<MediaItem>,
+    startIndex: Int,
+    startPositionMs: Long,
+  ): ListenableFuture<*> {
+    state = state.buildUpon()
+      .setPlaylist(
+        listOf(
+          MediaItemData.Builder("test-stream")
+            .setMediaItem(mediaItems.single())
+            .build(),
+        ),
+      )
+      .setPlayerError(null)
+      .build()
+    return Futures.immediateVoidFuture()
+  }
+
+  override fun handlePrepare(): ListenableFuture<*> {
+    state = if (prepareErrorCode == null) {
+      state.buildUpon().setPlaybackState(Player.STATE_BUFFERING).build()
+    } else {
+      state.buildUpon()
+        .setPlaybackState(Player.STATE_IDLE)
+        .setPlayerError(PlaybackException("Native playback error", null, prepareErrorCode))
+        .build()
+    }
+    return Futures.immediateVoidFuture()
+  }
+
+  override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
+    state = state.buildUpon()
+      .setPlayWhenReady(playWhenReady, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+      .build()
+    return Futures.immediateVoidFuture()
+  }
+
+  override fun handleStop(): ListenableFuture<*> {
+    state = state.buildUpon()
+      .setPlaybackState(Player.STATE_IDLE)
+      .setIsLoading(false)
+      .build()
+    return Futures.immediateVoidFuture()
+  }
+
+  override fun handleRelease(): ListenableFuture<*> {
+    released = true
+    state = state.buildUpon()
+      .setPlaybackState(Player.STATE_IDLE)
+      .setIsLoading(false)
+      .build()
+    return Futures.immediateVoidFuture()
+  }
+
+  fun fail(errorCode: Int) {
+    state = state.buildUpon()
+      .setPlaybackState(Player.STATE_IDLE)
+      .setPlayerError(PlaybackException("Playback error", null, errorCode))
+      .build()
+    invalidateState()
   }
 }
 

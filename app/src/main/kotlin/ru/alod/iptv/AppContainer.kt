@@ -1,6 +1,7 @@
 package ru.alod.iptv
 
 import android.content.Context
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -14,6 +15,7 @@ import ru.alod.iptv.data.local.IptvDatabase
 import ru.alod.iptv.data.m3u.M3uParser
 import ru.alod.iptv.data.source.PlaylistSourceLoader
 import ru.alod.iptv.domain.repository.PlaylistRepository
+import ru.alod.iptv.ui.player.LibVlcPlayer
 import ru.alod.iptv.ui.player.StreamMediaItemFactory
 
 @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
@@ -39,6 +41,10 @@ class AppContainer(
       .setConnectTimeoutMs(15_000)
       .setReadTimeoutMs(30_000),
   )
+
+  val libVlcPlayerFactory: () -> Player = {
+    LibVlcPlayer(context, streamUserAgent)
+  }
 
   val repository: PlaylistRepository = DefaultPlaylistRepository(
     database = this.database,

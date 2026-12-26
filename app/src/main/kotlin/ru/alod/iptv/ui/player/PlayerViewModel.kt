@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.PlaybackException
 import androidx.media3.exoplayer.ExoPlayer
@@ -26,12 +27,20 @@ class PlayerViewModel(
   private val channelId: Long,
   private val mediaItemFactory: StreamMediaItemFactory,
   private val mediaSourceFactory: MediaSource.Factory? = null,
+  private val nativePlayerFactory: () -> Player = {
+    val builder = ExoPlayer.Builder(application)
+    mediaSourceFactory?.let(builder::setMediaSourceFactory)
+    builder.build()
+  },
+  private val libVlcPlayerFactory: () -> Player = { LibVlcPlayer(application) },
   private val bufferingTimeoutMillis: Long = DEFAULT_BUFFERING_TIMEOUT_MILLIS,
   private val backgroundStopDelayMillis: Long = DEFAULT_BACKGROUND_STOP_DELAY_MILLIS,
 ) : AndroidViewModel(application) {
   private val _uiState = MutableStateFlow(PlayerUiState())
   val uiState: StateFlow<PlayerUiState> = _uiState
-  private var exoPlayer: ExoPlayer? = null
+  private var player: Player? = null
+  private var currentMediaItem: MediaItem? = null
+  private var isUsingLibVlc = false
   private var bufferingTimeoutJob: Job? = null
   private var backgroundStopJob: Job? = null
   private var isForeground = false
@@ -56,11 +65,11 @@ class PlayerViewModel(
         userWantsPlayback = playWhenReady
       }
       _uiState.value = _uiState.value.copy(
-        isBuffering = playWhenReady && exoPlayer?.playbackState == Player.STATE_BUFFERING,
+        isBuffering = playWhenReady && player?.playbackState == Player.STATE_BUFFERING,
         isPlaybackRequested = playWhenReady,
       )
       if (playWhenReady && isForeground && userWantsPlayback && !isAudioFocusLost &&
-        exoPlayer?.playbackState == Player.STATE_BUFFERING
+        player?.playbackState == Player.STATE_BUFFERING
       ) {
         scheduleBufferingTimeout()
       } else if (!playWhenReady) {
@@ -71,11 +80,11 @@ class PlayerViewModel(
     override fun onPlaybackStateChanged(playbackState: Int) {
       if (playbackState == Player.STATE_READY) {
         isRecoveringBehindLiveWindow = false
-        exoPlayer?.let(::seekToLiveIfPossible)
+        player?.let(::seekToLiveIfPossible)
       }
       _uiState.value = _uiState.value.copy(
-        isBuffering = playbackState == Player.STATE_BUFFERING && exoPlayer?.playWhenReady == true,
-        isPlaybackRequested = exoPlayer?.playWhenReady == true,
+        isBuffering = playbackState == Player.STATE_BUFFERING && player?.playWhenReady == true,
+        isPlaybackRequested = player?.playWhenReady == true,
         error = if (playbackState == Player.STATE_BUFFERING || playbackState == Player.STATE_READY) {
           null
         } else {
@@ -95,7 +104,7 @@ class PlayerViewModel(
         !isRecoveringBehindLiveWindow
       ) {
         recoverFromBehindLiveWindow()
-      } else {
+      } else if (!startLibVlcOnUnsupportedError(error)) {
         isRecoveringBehindLiveWindow = false
         _uiState.value = _uiState.value.copy(
           isLoading = false,
@@ -138,7 +147,7 @@ class PlayerViewModel(
     hasBeenInBackground = false
     isForeground = true
     backgroundStopJob?.cancel()
-    val player = exoPlayer
+    val player = player
     if (_uiState.value.error == null) {
       player?.let(::seekToLiveIfPossible)
       if (userWantsPlayback && !isAudioFocusLost) {
@@ -153,7 +162,7 @@ class PlayerViewModel(
     isForeground = false
     hasBeenInBackground = true
     bufferingTimeoutJob?.cancel()
-    exoPlayer?.setPlayWhenReadyFromLifecycle(false)
+    player?.setPlayWhenReadyFromLifecycle(false)
     scheduleBackgroundStop()
   }
 
@@ -165,6 +174,7 @@ class PlayerViewModel(
     isAudioFocusLost = false
     returnToLiveWhenReady = false
     isRecoveringBehindLiveWindow = false
+    currentMediaItem = null
     releasePlayer()
     _uiState.value = _uiState.value.copy(
       player = null,
@@ -178,11 +188,46 @@ class PlayerViewModel(
 
   private suspend fun createPlayer(channel: Channel) {
     val mediaItem = mediaItemFactory.create(channel.streamUrl)
+    currentMediaItem = mediaItem
+    startPlayer(channel, mediaItem, nativePlayerFactory(), useLibVlc = false)
+  }
+
+  private fun startLibVlcOnUnsupportedError(error: PlaybackException): Boolean {
+    if (isUsingLibVlc || !error.errorCode.isLibVlcFallbackError()) return false
+    val channel = _uiState.value.channel ?: return false
+    val mediaItem = currentMediaItem ?: return false
+    val libVlcPlayer = try {
+      libVlcPlayerFactory()
+    } catch (_: Exception) {
+      null
+    } catch (_: LinkageError) {
+      null
+    }
+    if (libVlcPlayer == null) {
+      showInitializationError(PlayerError.UNSUPPORTED)
+      return true
+    }
+    return try {
+      startPlayer(channel, mediaItem, libVlcPlayer, useLibVlc = true)
+      true
+    } catch (_: Exception) {
+      showInitializationError(PlayerError.UNSUPPORTED)
+      true
+    } catch (_: LinkageError) {
+      showInitializationError(PlayerError.UNSUPPORTED)
+      true
+    }
+  }
+
+  private fun startPlayer(
+    channel: Channel,
+    mediaItem: MediaItem,
+    player: Player,
+    useLibVlc: Boolean,
+  ) {
     releasePlayer()
-    val playerBuilder = ExoPlayer.Builder(getApplication())
-    mediaSourceFactory?.let(playerBuilder::setMediaSourceFactory)
-    val player = playerBuilder.build()
-    exoPlayer = player
+    this.player = player
+    isUsingLibVlc = useLibVlc
     isRecoveringBehindLiveWindow = false
     isAudioFocusLost = false
     _uiState.value = PlayerUiState(
@@ -200,7 +245,7 @@ class PlayerViewModel(
           .build(),
         true,
       )
-      setHandleAudioBecomingNoisy(true)
+      (this as? ExoPlayer)?.setHandleAudioBecomingNoisy(true)
       addListener(listener)
       setMediaItem(mediaItem)
       prepare()
@@ -210,7 +255,7 @@ class PlayerViewModel(
   }
 
   private fun recoverFromBehindLiveWindow() {
-    val player = exoPlayer ?: return
+    val player = player ?: return
     isRecoveringBehindLiveWindow = true
     returnToLiveWhenReady = false
     try {
@@ -223,7 +268,7 @@ class PlayerViewModel(
     }
   }
 
-  private fun seekToLiveIfPossible(player: ExoPlayer) {
+  private fun seekToLiveIfPossible(player: Player) {
     if (!returnToLiveWhenReady || player.currentTimeline.isEmpty) return
     returnToLiveWhenReady = false
     if (player.isCurrentMediaItemLive) player.seekToDefaultPosition()
@@ -235,7 +280,7 @@ class PlayerViewModel(
       delay(backgroundStopDelayMillis)
       if (!isForeground) {
         returnToLiveWhenReady = true
-        exoPlayer?.stop()
+        player?.stop()
         _uiState.value = _uiState.value.copy(isBuffering = false)
       }
     }
@@ -245,24 +290,26 @@ class PlayerViewModel(
     bufferingTimeoutJob?.cancel()
     bufferingTimeoutJob = viewModelScope.launch {
       delay(bufferingTimeoutMillis)
-      if (isForeground && userWantsPlayback && !isAudioFocusLost && exoPlayer?.playWhenReady == true &&
-        exoPlayer?.playbackState == Player.STATE_BUFFERING && _uiState.value.error == null
+      if (isForeground && userWantsPlayback && !isAudioFocusLost && player?.playWhenReady == true &&
+        player?.playbackState == Player.STATE_BUFFERING && _uiState.value.error == null
       ) {
-        exoPlayer?.stop()
+        player?.stop()
         _uiState.value = _uiState.value.copy(isBuffering = false, error = PlayerError.TIMEOUT)
       }
     }
   }
 
   private fun releasePlayer() {
-    exoPlayer?.removeListener(listener)
-    exoPlayer?.release()
-    exoPlayer = null
+    player?.removeListener(listener)
+    player?.release()
+    player = null
+    isUsingLibVlc = false
   }
 
   private fun showInitializationError(error: PlayerError = PlayerError.GENERIC) {
     bufferingTimeoutJob?.cancel()
     backgroundStopJob?.cancel()
+    currentMediaItem = null
     releasePlayer()
     _uiState.value = _uiState.value.copy(
       player = null,
@@ -273,7 +320,7 @@ class PlayerViewModel(
     )
   }
 
-  private fun ExoPlayer.setPlayWhenReadyFromLifecycle(playWhenReady: Boolean) {
+  private fun Player.setPlayWhenReadyFromLifecycle(playWhenReady: Boolean) {
     isApplyingLifecycleState = true
     try {
       this.playWhenReady = playWhenReady
@@ -331,4 +378,16 @@ enum class PlayerError {
   UNSUPPORTED,
   NOT_FOUND,
   GENERIC,
+}
+
+internal fun Int.isLibVlcFallbackError(): Boolean = when (this) {
+  PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+  PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
+  PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
+  PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+  PlaybackException.ERROR_CODE_DECODING_FAILED,
+  PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+  PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+  -> true
+  else -> false
 }
