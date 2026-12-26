@@ -137,7 +137,7 @@ internal fun MainScreenContent(
     if (uri != null) {
       runCatching {
         context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-      }
+      }.getOrDefault(Unit)
       onImportFile(pendingPlaylistName, uri.toString())
     }
   }
@@ -341,7 +341,7 @@ internal fun MainScreenContent(
 private fun ChannelRow(channel: Channel, onClick: () -> Unit, onFavoriteToggle: () -> Unit) {
   ListItem(
     modifier = Modifier.clickable(onClick = onClick),
-    headlineContent = { Text(channel.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+    content = { Text(channel.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
     supportingContent = {
       Column {
         channel.groupName?.let { Text(it) }

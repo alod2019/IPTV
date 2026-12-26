@@ -15,7 +15,7 @@ The application ID and Kotlin root package are `ru.alod.iptv`. `MainActivity` is
 - **Persistence:** Room `2.8.5` using KSP `2.3.16`; KSP is required because AGP 9 built-in Kotlin is incompatible with `kapt`.
 - **Playback:** Media3 `1.11.2` ExoPlayer with HLS and DASH modules, with automatic fallback to libVLC `3.7.8` for unsupported stream formats and decoder failures.
 - **Images:** Coil 3 `3.7.0` with the OkHttp network module.
-- **Build:** Gradle `9.8.1`, Android Gradle Plugin `9.4.1`, Kotlin `2.5.0`, Java 17.
+- **Build:** Gradle `9.9.4`, Android Gradle Plugin `9.5.3`, Kotlin `2.5.0`, Java 17.
 - **Android:** `compileSdk = 37.1`, `targetSdk = 37`, `minSdk = 24`.
 - **App version:** `versionCode = 1`, `versionName = "1.0"`.
 
@@ -91,4 +91,4 @@ Local JVM tests cover M3U/EPG metadata parsing, XMLTV dates, multilingual fields
 - `./gradlew :app:lintDebug`, `assembleDebug`, and `assembleRelease` pass.
 - Manual emulator verification covered URL import, Storage Access Framework file import, search, favorites, process-restart persistence, actual video rendering, landscape configuration change, and background/resume. Additional EPG verification used local M3U and XMLTV.gz files: enabled import displayed current/next programs, while ignored import made no EPG request. After the API 37.1, Compose BOM 2026.12.00, and Coil 3.7.0 update, manual verification also covered HTTP playlist import and refresh, XMLTV loading with current/next labels, and network logo rendering through Coil with the shared OkHttp client.
 - Release output is `app/build/outputs/apk/release/app-release.apk`; debug output is `app/build/outputs/apk/debug/app-debug.apk`.
-- Kotlin 2.5.0 reports three non-fatal warnings about unused `runCatching` return values in `XmlTvParser.kt`, `MainScreen.kt`, and `MainScreenViewModel.kt`. Compose BOM 2026.12.00 also deprecates the `createAndroidComposeRule` overload used in `NavigationTest.kt` and `MainScreenTest.kt` in favor of the v2 API with `StandardTestDispatcher`, and Material 3 1.5.0 deprecates the `ListItem` overload used in `MainScreen.kt`. Dependency-update warnings reported by lint were left unchanged to avoid unrelated upgrades.
+- The build and test commands complete without compiler or Gradle deprecation warnings when run with `--warning-mode all`; the debug lint SARIF report contains no findings.

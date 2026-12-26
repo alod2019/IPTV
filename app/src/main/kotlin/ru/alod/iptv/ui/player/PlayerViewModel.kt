@@ -354,7 +354,6 @@ class PlayerViewModel(
     bufferingTimeoutJob?.cancel()
     backgroundStopJob?.cancel()
     releasePlayer()
-    super.onCleared()
   }
 
   private companion object {

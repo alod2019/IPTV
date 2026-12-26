@@ -16,6 +16,7 @@ class XmlTvParser {
       setFeature("http://xml.org/sax/features/external-general-entities", false)
       setFeature("http://xml.org/sax/features/external-parameter-entities", false)
       runCatching { setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false) }
+        .getOrDefault(Unit)
     }
     factory.newSAXParser().parse(input, EpgHandler(programs))
     return programs

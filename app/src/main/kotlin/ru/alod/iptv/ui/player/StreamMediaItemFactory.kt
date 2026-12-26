@@ -1,6 +1,6 @@
 package ru.alod.iptv.ui.player
 
-import android.net.Uri
+import androidx.core.net.toUri
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -20,7 +20,7 @@ class StreamMediaItemFactory(
   private val userAgent: String? = null,
 ) {
   suspend fun create(streamUrl: String): MediaItem {
-    val inferredType = Util.inferContentType(Uri.parse(streamUrl))
+    val inferredType = Util.inferContentType(streamUrl.toUri())
     val mimeType = when (inferredType) {
       C.CONTENT_TYPE_HLS -> MimeTypes.APPLICATION_M3U8
       C.CONTENT_TYPE_DASH -> MimeTypes.APPLICATION_MPD
@@ -124,7 +124,7 @@ class StreamMediaItemFactory(
   private fun String?.normalizedContentType(): String? = this?.substringBefore(';')?.trim()?.lowercase()
 
   private fun String.hasKnownProgressiveExtension(): Boolean {
-    val extension = Uri.parse(this)
+    val extension = this.toUri()
       .lastPathSegment
       ?.substringAfterLast('.', "")
       ?.lowercase()

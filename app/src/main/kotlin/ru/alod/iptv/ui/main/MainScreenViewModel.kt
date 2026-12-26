@@ -112,7 +112,9 @@ class MainScreenViewModel(
   }
 
   fun selectChannel(channel: Channel) {
-    viewModelScope.launch { runCatching { repository.setLastChannel(channel.playlistId, channel.id) } }
+    viewModelScope.launch {
+      runCatching { repository.setLastChannel(channel.playlistId, channel.id) }.getOrDefault(Unit)
+    }
   }
 
   fun dismissError() {

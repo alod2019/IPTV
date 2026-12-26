@@ -1,7 +1,7 @@
 package ru.alod.iptv.data.source
 
 import android.content.ContentResolver
-import android.net.Uri
+import androidx.core.net.toUri
 import java.io.ByteArrayOutputStream
 import java.io.FileNotFoundException
 import java.io.IOException
@@ -42,7 +42,7 @@ class PlaylistSourceLoader(
 
   suspend fun loadFile(uri: String): String = withContext(Dispatchers.IO) {
     try {
-      val stream = contentResolver.openInputStream(Uri.parse(uri))
+      val stream = contentResolver.openInputStream(uri.toUri())
         ?: throw PlaylistImportException(ImportError.FILE_ACCESS)
       stream.use { PlaylistDecoder.decode(it.readLimited(maximumBytes)) }
     } catch (exception: PlaylistImportException) {
