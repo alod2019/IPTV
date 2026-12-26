@@ -60,8 +60,8 @@ dependencies {
   androidTestImplementation(composeBom)
 
   // Core Android dependencies
-  implementation(libs.androidx.core.ktx)
-  implementation(libs.androidx.lifecycle.runtime.ktx)
+  implementation(libs.androidx.core)
+  implementation(libs.androidx.lifecycle.runtime)
   implementation(libs.androidx.activity.compose)
 
   // Arch Components
@@ -99,7 +99,6 @@ dependencies {
   // IPTV sources, persistence and playback
   implementation(libs.okhttp)
   implementation(libs.room.runtime)
-  implementation(libs.room.ktx)
   ksp(libs.room.compiler)
   implementation(libs.coil.compose)
   implementation(libs.coil.network.okhttp)
