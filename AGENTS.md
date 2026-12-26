@@ -12,14 +12,14 @@ The application ID and Kotlin root package are `ru.alod.iptv`. `MainActivity` is
 - **Architecture:** Compose UI, Android `ViewModel`, Kotlin `StateFlow`, repository interface, and manual dependency wiring through `AppContainer`/`IptvApplication`.
 - **Navigation:** Navigation 3 `1.0.1` with serializable `NavKey` destinations.
 - **Playlist loading:** OkHttp `4.12.0`, Storage Access Framework, and a custom line-oriented M3U parser.
-- **Persistence:** Room `2.8.5` using KSP `2.3.6`; KSP is required because AGP 9 built-in Kotlin is incompatible with `kapt`.
+- **Persistence:** Room `2.8.5` using KSP `2.3.16`; KSP is required because AGP 9 built-in Kotlin is incompatible with `kapt`.
 - **Playback:** Media3 `1.9.0` ExoPlayer with HLS and DASH modules, with automatic fallback to libVLC `3.7.8` for unsupported stream formats and decoder failures.
 - **Images:** Coil 3 `3.3.0` with the OkHttp network module.
-- **Build:** Gradle `9.1.0`, Android Gradle Plugin `9.0.1`, Kotlin `2.3.20`, Java 17.
+- **Build:** Gradle `9.8.1`, Android Gradle Plugin `9.4.1`, Kotlin `2.5.0`, Java 17.
 - **Android:** `compileSdk = 37`, `targetSdk = 37`, `minSdk = 24`.
 - **App version:** `versionCode = 1`, `versionName = "1.0"`.
 
-Versions belong in `gradle/libs.versions.toml`. Repositories are centralized in `settings.gradle.kts`; module build files must not declare repositories. AGP 9.0.1 emits a warning because it was tested through compile SDK 36.1 while the project uses 37; this does not currently block builds.
+Versions belong in `gradle/libs.versions.toml`. Repositories are centralized in `settings.gradle.kts`; module build files must not declare repositories.
 
 ## Source organization
 
@@ -91,4 +91,4 @@ Local JVM tests cover M3U/EPG metadata parsing, XMLTV dates, multilingual fields
 - `./gradlew :app:lintDebug`, `assembleDebug`, and `assembleRelease` pass.
 - Manual emulator verification covered URL import, Storage Access Framework file import, search, favorites, process-restart persistence, actual video rendering, landscape configuration change, and background/resume. Additional EPG verification used local M3U and XMLTV.gz files: enabled import displayed current/next programs, while ignored import made no EPG request.
 - Release output is `app/build/outputs/apk/release/app-release.apk`; debug output is `app/build/outputs/apk/debug/app-debug.apk`.
-- The compile SDK 37 compatibility warning from AGP 9.0.1 remains non-fatal. Dependency-update warnings reported by lint were left unchanged to avoid unrelated upgrades.
+- Kotlin 2.5.0 reports three non-fatal warnings about unused `runCatching` return values in `XmlTvParser.kt`, `MainScreen.kt`, and `MainScreenViewModel.kt`. Dependency-update warnings reported by lint were left unchanged to avoid unrelated upgrades.
