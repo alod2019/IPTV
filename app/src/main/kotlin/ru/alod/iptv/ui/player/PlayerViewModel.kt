@@ -100,7 +100,9 @@ class PlayerViewModel(
     }
 
     override fun onTracksChanged(tracks: Tracks) {
-      if (!isUsingLibVlc && tracks.hasOnlyUnsupportedVideoTracks()) {
+      val hasUnsupportedTracks = tracks.hasOnlyUnsupportedTracks(C.TRACK_TYPE_VIDEO) ||
+        tracks.hasOnlyUnsupportedTracks(C.TRACK_TYPE_AUDIO)
+      if (!isUsingLibVlc && hasUnsupportedTracks) {
         startLibVlc()
       }
     }
@@ -391,9 +393,9 @@ enum class PlayerError {
   GENERIC,
 }
 
-internal fun Tracks.hasOnlyUnsupportedVideoTracks(): Boolean {
-  val videoGroups = groups.filter { it.type == C.TRACK_TYPE_VIDEO }
-  return videoGroups.isNotEmpty() && videoGroups.none { it.isSupported }
+internal fun Tracks.hasOnlyUnsupportedTracks(trackType: Int): Boolean {
+  val typedGroups = groups.filter { it.type == trackType }
+  return typedGroups.isNotEmpty() && typedGroups.none { it.isSupported }
 }
 
 internal fun Int.isLibVlcFallbackError(): Boolean = when (this) {

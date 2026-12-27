@@ -354,9 +354,67 @@ class PlayerViewModelTest {
         ),
       ),
     )
-    assertTrue(tracks.hasOnlyUnsupportedVideoTracks())
-    assertFalse(supportedTracks.hasOnlyUnsupportedVideoTracks())
-    assertFalse(Tracks.EMPTY.hasOnlyUnsupportedVideoTracks())
+    assertTrue(tracks.hasOnlyUnsupportedTracks(C.TRACK_TYPE_VIDEO))
+    assertFalse(supportedTracks.hasOnlyUnsupportedTracks(C.TRACK_TYPE_VIDEO))
+    assertFalse(Tracks.EMPTY.hasOnlyUnsupportedTracks(C.TRACK_TYPE_VIDEO))
+    val nativePlayer = FakePlayer(preparedTracks = tracks)
+    val libVlcPlayer = FakePlayer()
+    val libVlcCreations = AtomicInteger(0)
+    val viewModel = createViewModel(
+      DelayedRepository(channel(), CompletableDeferred(Unit)),
+      nativePlayerFactory = { nativePlayer },
+      libVlcPlayerFactory = {
+        libVlcCreations.incrementAndGet()
+        libVlcPlayer
+      },
+    )
+    InstrumentationRegistry.getInstrumentation().runOnMainSync { viewModel.resume() }
+
+    awaitCondition { viewModel.uiState.value.player === libVlcPlayer }
+
+    assertTrue(nativePlayer.released)
+    assertEquals(1, libVlcCreations.get())
+    assertNull(viewModel.uiState.value.error)
+  }
+
+  @Test
+  fun unsupportedAudioTrack_switchesToLibVlc() {
+    val videoGroup = TrackGroup(
+      Format.Builder().setSampleMimeType("video/avc").build(),
+    )
+    val audioGroup = TrackGroup(
+      Format.Builder().setSampleMimeType("audio/x-unsupported").build(),
+    )
+    val tracks = Tracks(
+      listOf(
+        Tracks.Group(
+          videoGroup,
+          false,
+          intArrayOf(C.FORMAT_HANDLED),
+          booleanArrayOf(true),
+        ),
+        Tracks.Group(
+          audioGroup,
+          false,
+          intArrayOf(C.FORMAT_UNSUPPORTED_TYPE),
+          booleanArrayOf(false),
+        ),
+      ),
+    )
+    val supportedAudioTracks = Tracks(
+      listOf(
+        Tracks.Group(
+          audioGroup,
+          false,
+          intArrayOf(C.FORMAT_HANDLED),
+          booleanArrayOf(true),
+        ),
+      ),
+    )
+    assertFalse(tracks.hasOnlyUnsupportedTracks(C.TRACK_TYPE_VIDEO))
+    assertTrue(tracks.hasOnlyUnsupportedTracks(C.TRACK_TYPE_AUDIO))
+    assertFalse(supportedAudioTracks.hasOnlyUnsupportedTracks(C.TRACK_TYPE_AUDIO))
+    assertFalse(Tracks.EMPTY.hasOnlyUnsupportedTracks(C.TRACK_TYPE_AUDIO))
     val nativePlayer = FakePlayer(preparedTracks = tracks)
     val libVlcPlayer = FakePlayer()
     val libVlcCreations = AtomicInteger(0)
