@@ -13,17 +13,25 @@ import androidx.media3.common.util.UnstableApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AspectRatio
+import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
@@ -42,6 +50,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.ViewCompat
@@ -88,6 +97,7 @@ fun PlayerScreen(
   val lifecycleOwner = LocalLifecycleOwner.current
   val activity = LocalActivity.current as? ComponentActivity
   var areControlsVisible by remember { mutableStateOf(false) }
+  var showAudioTracks by remember { mutableStateOf(false) }
   var resizeMode by rememberSaveable { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
 
   DisposableEffect(lifecycleOwner, viewModel) {
@@ -175,6 +185,11 @@ fun PlayerScreen(
           }
         },
         actions = {
+          if (state.audioTracks.size > 1) {
+            IconButton(onClick = { showAudioTracks = true }) {
+              Icon(Icons.Default.Audiotrack, contentDescription = stringResource(R.string.audio_tracks))
+            }
+          }
           IconButton(onClick = {
             resizeMode = when (resizeMode) {
               AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_FILL
@@ -191,6 +206,40 @@ fun PlayerScreen(
           navigationIconContentColor = Color.White,
           actionIconContentColor = Color.White,
         ),
+      )
+    }
+    if (showAudioTracks) {
+      AlertDialog(
+        onDismissRequest = { showAudioTracks = false },
+        title = { Text(stringResource(R.string.audio_tracks)) },
+        text = {
+          Column(Modifier.verticalScroll(rememberScrollState())) {
+            state.audioTracks.forEach { track ->
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .selectable(
+                    selected = track.isSelected,
+                    onClick = {
+                      viewModel.selectAudioTrack(track)
+                      showAudioTracks = false
+                    },
+                    role = Role.RadioButton,
+                  )
+                  .padding(vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                RadioButton(selected = track.isSelected, onClick = null)
+                Text(track.label ?: stringResource(R.string.audio_track_number, track.number))
+              }
+            }
+          }
+        },
+        confirmButton = {
+          TextButton(onClick = { showAudioTracks = false }) {
+            Text(stringResource(R.string.close))
+          }
+        },
       )
     }
     if ((state.isLoading || state.isBuffering) && state.error == null) {

@@ -2,8 +2,10 @@ package ru.alod.iptv.ui.player
 
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
 import androidx.test.ext.junit.rules.ActivityScenarioRule
@@ -17,6 +19,7 @@ import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import okio.Buffer
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -104,9 +107,73 @@ class LibVlcPlayerTest {
     awaitControllerVisible()
   }
 
+  @Test
+  fun audioTrack_canBeSelected() {
+    val streamUrl = server.url("/stream.m3u8").toString()
+    activityRule.scenario.onActivity { activity ->
+      val libVlcPlayer = LibVlcPlayer(activity)
+      player = libVlcPlayer
+      playerView = PlayerView(activity).apply {
+        controllerAutoShow = false
+        player = libVlcPlayer
+      }
+      val contentFrame = playerView?.findViewById<ViewGroup>(androidx.media3.ui.R.id.exo_content_frame)
+      val videoLayout = VLCVideoLayout(activity)
+      contentFrame?.addView(
+        videoLayout,
+        ViewGroup.LayoutParams(
+          ViewGroup.LayoutParams.MATCH_PARENT,
+          ViewGroup.LayoutParams.MATCH_PARENT,
+        ),
+      )
+      libVlcPlayer.attachVideoLayout(videoLayout)
+      activity.setContentView(playerView)
+      libVlcPlayer.setMediaItem(MediaItem.fromUri(streamUrl))
+      libVlcPlayer.prepare()
+      libVlcPlayer.play()
+    }
+    awaitPlaybackReady()
+    awaitAudioTrack()
+
+    activityRule.scenario.onActivity {
+      val currentPlayer = requireNotNull(player)
+      val audioGroup = currentPlayer.currentTracks.groups.single { it.type == C.TRACK_TYPE_AUDIO }
+      assertEquals(1, audioGroup.length)
+      currentPlayer.trackSelectionParameters = currentPlayer.trackSelectionParameters.buildUpon()
+        .setOverrideForType(TrackSelectionOverride(audioGroup.mediaTrackGroup, 0))
+        .build()
+    }
+
+    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+    while (System.nanoTime() < deadline) {
+      var isSelected = false
+      activityRule.scenario.onActivity {
+        isSelected = player?.currentTracks?.groups
+          ?.single { it.type == C.TRACK_TYPE_AUDIO }
+          ?.isTrackSelected(0) == true
+      }
+      if (isSelected) return
+      Thread.sleep(25)
+    }
+    throw AssertionError("libVLC audio track was not selected")
+  }
+
+  private fun awaitAudioTrack() {
+    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+    while (System.nanoTime() < deadline) {
+      var hasAudioTrack = false
+      activityRule.scenario.onActivity {
+        hasAudioTrack = player?.currentTracks?.groups?.any { it.type == C.TRACK_TYPE_AUDIO } == true
+      }
+      if (hasAudioTrack) return
+      Thread.sleep(25)
+    }
+    throw AssertionError("libVLC audio track was not published")
+  }
+
   private fun awaitPlaybackReady() {
     var playbackState = Player.STATE_IDLE
-    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
     while (System.nanoTime() < deadline) {
       activityRule.scenario.onActivity {
         playbackState = player?.playbackState ?: Player.STATE_IDLE

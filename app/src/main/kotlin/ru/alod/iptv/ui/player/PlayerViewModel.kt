@@ -8,6 +8,8 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.TrackGroup
+import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.MediaSource
@@ -100,6 +102,7 @@ class PlayerViewModel(
     }
 
     override fun onTracksChanged(tracks: Tracks) {
+      _uiState.value = _uiState.value.copy(audioTracks = tracks.toAudioTrackOptions())
       val hasUnsupportedTracks = tracks.hasOnlyUnsupportedTracks(C.TRACK_TYPE_VIDEO) ||
         tracks.hasOnlyUnsupportedTracks(C.TRACK_TYPE_AUDIO)
       if (!isUsingLibVlc && hasUnsupportedTracks) {
@@ -173,6 +176,13 @@ class PlayerViewModel(
     bufferingTimeoutJob?.cancel()
     player?.setPlayWhenReadyFromLifecycle(false)
     scheduleBackgroundStop()
+  }
+
+  fun selectAudioTrack(track: AudioTrackOption) {
+    val player = player ?: return
+    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+      .setOverrideForType(TrackSelectionOverride(track.mediaTrackGroup, track.trackIndex))
+      .build()
   }
 
   fun retry() {
@@ -379,10 +389,19 @@ class PlayerViewModel(
 data class PlayerUiState(
   val channel: Channel? = null,
   val player: Player? = null,
+  val audioTracks: List<AudioTrackOption> = emptyList(),
   val isLoading: Boolean = true,
   val isBuffering: Boolean = false,
   val isPlaybackRequested: Boolean = false,
   val error: PlayerError? = null,
+)
+
+data class AudioTrackOption(
+  val mediaTrackGroup: TrackGroup,
+  val trackIndex: Int,
+  val number: Int,
+  val label: String?,
+  val isSelected: Boolean,
 )
 
 enum class PlayerError {
@@ -391,6 +410,25 @@ enum class PlayerError {
   UNSUPPORTED,
   NOT_FOUND,
   GENERIC,
+}
+
+internal fun Tracks.toAudioTrackOptions(): List<AudioTrackOption> {
+  var trackNumber = 0
+  return groups.filter { it.type == C.TRACK_TYPE_AUDIO }.flatMap { group ->
+    (0 until group.length).mapNotNull { trackIndex ->
+      if (!group.isTrackSupported(trackIndex)) return@mapNotNull null
+      val format = group.getTrackFormat(trackIndex)
+      trackNumber++
+      AudioTrackOption(
+        mediaTrackGroup = group.mediaTrackGroup,
+        trackIndex = trackIndex,
+        number = trackNumber,
+        label = format.label?.takeIf(String::isNotBlank)
+          ?: format.language?.takeIf(String::isNotBlank),
+        isSelected = group.isTrackSelected(trackIndex),
+      )
+    }
+  }
 }
 
 internal fun Tracks.hasOnlyUnsupportedTracks(trackType: Int): Boolean {

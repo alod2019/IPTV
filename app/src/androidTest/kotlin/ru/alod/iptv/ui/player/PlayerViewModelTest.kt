@@ -13,6 +13,8 @@ import androidx.media3.common.Player
 import androidx.media3.common.SimpleBasePlayer
 import androidx.media3.common.Timeline
 import androidx.media3.common.TrackGroup
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
@@ -436,6 +438,44 @@ class PlayerViewModelTest {
   }
 
   @Test
+  fun audioTrackSelection_updatesTrackOverride() {
+    val trackGroup = TrackGroup(
+      Format.Builder().setSampleMimeType("audio/mp4a-latm").setLabel("Russian").build(),
+      Format.Builder().setSampleMimeType("audio/mp4a-latm").setLabel("English").build(),
+    )
+    val tracks = Tracks(
+      listOf(
+        Tracks.Group(
+          trackGroup,
+          false,
+          intArrayOf(C.FORMAT_HANDLED, C.FORMAT_HANDLED),
+          booleanArrayOf(true, false),
+        ),
+      ),
+    )
+    val nativePlayer = FakePlayer(preparedTracks = tracks)
+    val viewModel = createViewModel(
+      DelayedRepository(channel(), CompletableDeferred(Unit)),
+      nativePlayerFactory = { nativePlayer },
+    )
+    InstrumentationRegistry.getInstrumentation().runOnMainSync { viewModel.resume() }
+    awaitCondition { viewModel.uiState.value.audioTracks.size == 2 }
+
+    val options = viewModel.uiState.value.audioTracks
+    assertEquals(listOf("Russian", "English"), options.map { it.label })
+    assertTrue(options[0].isSelected)
+    assertFalse(options[1].isSelected)
+    InstrumentationRegistry.getInstrumentation().runOnMainSync {
+      viewModel.selectAudioTrack(options[1])
+    }
+
+    InstrumentationRegistry.getInstrumentation().runOnMainSync {
+      val override = nativePlayer.trackSelectionParameters.overrides[trackGroup]
+      assertEquals(listOf(1), override?.trackIndices)
+    }
+  }
+
+  @Test
   fun unsupportedCodecError_switchesToLibVlc() {
     val nativePlayer = FakePlayer(PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED)
     val libVlcPlayer = FakePlayer()
@@ -714,6 +754,7 @@ private class FakePlayer(
           Player.COMMAND_SET_MEDIA_ITEM,
           Player.COMMAND_GET_CURRENT_MEDIA_ITEM,
           Player.COMMAND_GET_TIMELINE,
+          Player.COMMAND_SET_TRACK_SELECTION_PARAMETERS,
           Player.COMMAND_RELEASE,
         )
         .build(),
@@ -754,6 +795,13 @@ private class FakePlayer(
         .setPlayerError(PlaybackException("Native playback error", null, prepareErrorCode))
         .build()
     }
+    return Futures.immediateVoidFuture()
+  }
+
+  override fun handleSetTrackSelectionParameters(
+    parameters: TrackSelectionParameters,
+  ): ListenableFuture<*> {
+    state = state.buildUpon().setTrackSelectionParameters(parameters).build()
     return Futures.immediateVoidFuture()
   }
 

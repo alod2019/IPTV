@@ -5,10 +5,14 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.SimpleBasePlayer
+import androidx.media3.common.TrackGroup
+import androidx.media3.common.TrackSelectionParameters
+import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -49,6 +53,7 @@ class LibVlcPlayer(
     .setBufferedPosition(0)
     .build()
   private var mediaItem: MediaItem? = null
+  private var currentTracks = Tracks.EMPTY
   private var mediaGeneration = 0L
   private var videoLayout: VLCVideoLayout? = null
   private var durationMs = C.TIME_UNSET
@@ -85,6 +90,7 @@ class LibVlcPlayer(
     if (mediaItems.size != 1) return Futures.immediateVoidFuture()
     stopMedia()
     mediaItem = mediaItems.single()
+    currentTracks = Tracks.EMPTY
     durationMs = C.TIME_UNSET
     lastPositionMs = if (startPositionMs == C.TIME_UNSET) 0 else startPositionMs
     pendingSeekPositionMs = startPositionMs
@@ -174,6 +180,8 @@ class LibVlcPlayer(
       .setContentPositionMs(position)
       .setBufferedPosition(position)
       .build()
+    currentTracks = Tracks.EMPTY
+    refreshPlaylist()
     return Futures.immediateVoidFuture()
   }
 
@@ -201,6 +209,18 @@ class LibVlcPlayer(
           .build()
       }
     }
+    return Futures.immediateVoidFuture()
+  }
+
+  override fun handleSetTrackSelectionParameters(
+    parameters: TrackSelectionParameters,
+  ): ListenableFuture<*> {
+    val audioOverride = parameters.overrides.values.firstOrNull { it.type == C.TRACK_TYPE_AUDIO }
+    val trackIndex = audioOverride?.trackIndices?.firstOrNull()
+    val trackId = trackIndex?.let { audioOverride.mediaTrackGroup.getFormat(it).id?.toIntOrNull() }
+    if (trackId != null) mediaPlayer.setAudioTrack(trackId)
+    state = state.buildUpon().setTrackSelectionParameters(parameters).build()
+    refreshAudioTracks()
     return Futures.immediateVoidFuture()
   }
 
@@ -317,6 +337,10 @@ class LibVlcPlayer(
         updateVideoSize()
         reportFirstFrameIfPossible()
       }
+      MediaPlayer.Event.ESAdded,
+      MediaPlayer.Event.ESDeleted,
+      MediaPlayer.Event.ESSelected,
+      -> refreshAudioTracks()
     }
   }
 
@@ -334,8 +358,35 @@ class LibVlcPlayer(
     val length = mediaPlayer.length
     durationMs = if (length > 0) length else C.TIME_UNSET
     isSeekable = mediaPlayer.isSeekable
-    refreshPlaylist()
+    refreshAudioTracks()
     updateVideoSize()
+  }
+
+  private fun refreshAudioTracks() {
+    val audioTracks = mediaPlayer.audioTracks.orEmpty().filter { it.id >= 0 }
+    currentTracks = if (audioTracks.isEmpty()) {
+      Tracks.EMPTY
+    } else {
+      val selectedTrackId = mediaPlayer.audioTrack
+      val formats = audioTracks.map { track ->
+        Format.Builder()
+          .setId(track.id.toString())
+          .setSampleMimeType("audio/unknown")
+          .setLabel(track.name)
+          .build()
+      }
+      Tracks(
+        listOf(
+          Tracks.Group(
+            TrackGroup(*formats.toTypedArray()),
+            false,
+            IntArray(formats.size) { C.FORMAT_HANDLED },
+            BooleanArray(formats.size) { audioTracks[it].id == selectedTrackId },
+          ),
+        ),
+      )
+    }
+    refreshPlaylist()
   }
 
   private fun refreshPlaylist() {
@@ -348,6 +399,7 @@ class LibVlcPlayer(
     val isLive = durationMs == C.TIME_UNSET
     return SimpleBasePlayer.MediaItemData.Builder(STREAM_UID)
       .setMediaItem(requireNotNull(mediaItem))
+      .setTracks(currentTracks)
       .setDurationUs(if (durationMs > 0) durationMs * 1000 else C.TIME_UNSET)
       .setIsDynamic(isLive)
       .setIsSeekable(isSeekable)
@@ -430,6 +482,8 @@ class LibVlcPlayer(
         Player.COMMAND_GET_CURRENT_MEDIA_ITEM,
         Player.COMMAND_GET_TIMELINE,
         Player.COMMAND_SET_VOLUME,
+        Player.COMMAND_GET_TRACKS,
+        Player.COMMAND_SET_TRACK_SELECTION_PARAMETERS,
         Player.COMMAND_RELEASE,
       )
       .build()

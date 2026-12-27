@@ -54,4 +54,6 @@
     <string name="player_error_generic">Ошибка воспроизведения</string>
     <string name="back">Назад</string>
     <string name="aspect_ratio">Изменить соотношение сторон</string>
+    <string name="audio_tracks">Аудиодорожки</string>
+    <string name="audio_track_number">Аудиодорожка %1$d</string>
 </resources>
