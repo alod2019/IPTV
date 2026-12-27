@@ -8,6 +8,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.Tracks
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.MediaSource
 import kotlinx.coroutines.CancellationException
@@ -95,6 +96,12 @@ class PlayerViewModel(
         scheduleBufferingTimeout()
       } else {
         bufferingTimeoutJob?.cancel()
+      }
+    }
+
+    override fun onTracksChanged(tracks: Tracks) {
+      if (!isUsingLibVlc && tracks.hasOnlyUnsupportedVideoTracks()) {
+        startLibVlc()
       }
     }
 
@@ -193,7 +200,12 @@ class PlayerViewModel(
   }
 
   private fun startLibVlcOnUnsupportedError(error: PlaybackException): Boolean {
-    if (isUsingLibVlc || !error.errorCode.isLibVlcFallbackError()) return false
+    if (!error.errorCode.isLibVlcFallbackError()) return false
+    return startLibVlc()
+  }
+
+  private fun startLibVlc(): Boolean {
+    if (isUsingLibVlc) return false
     val channel = _uiState.value.channel ?: return false
     val mediaItem = currentMediaItem ?: return false
     val libVlcPlayer = try {
@@ -377,6 +389,11 @@ enum class PlayerError {
   UNSUPPORTED,
   NOT_FOUND,
   GENERIC,
+}
+
+internal fun Tracks.hasOnlyUnsupportedVideoTracks(): Boolean {
+  val videoGroups = groups.filter { it.type == C.TRACK_TYPE_VIDEO }
+  return videoGroups.isNotEmpty() && videoGroups.none { it.isSupported }
 }
 
 internal fun Int.isLibVlcFallbackError(): Boolean = when (this) {

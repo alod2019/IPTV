@@ -5,11 +5,15 @@ import android.os.Looper
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
+import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.SimpleBasePlayer
 import androidx.media3.common.Timeline
+import androidx.media3.common.TrackGroup
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.test.core.app.ApplicationProvider
@@ -326,6 +330,54 @@ class PlayerViewModelTest {
   }
 
   @Test
+  fun unsupportedVideoTrack_switchesToLibVlc() {
+    val trackGroup = TrackGroup(
+      Format.Builder().setSampleMimeType("video/mpeg2").build(),
+    )
+    val tracks = Tracks(
+      listOf(
+        Tracks.Group(
+          trackGroup,
+          false,
+          intArrayOf(C.FORMAT_UNSUPPORTED_TYPE),
+          booleanArrayOf(false),
+        ),
+      ),
+    )
+    val supportedTracks = Tracks(
+      listOf(
+        Tracks.Group(
+          trackGroup,
+          false,
+          intArrayOf(C.FORMAT_HANDLED),
+          booleanArrayOf(false),
+        ),
+      ),
+    )
+    assertTrue(tracks.hasOnlyUnsupportedVideoTracks())
+    assertFalse(supportedTracks.hasOnlyUnsupportedVideoTracks())
+    assertFalse(Tracks.EMPTY.hasOnlyUnsupportedVideoTracks())
+    val nativePlayer = FakePlayer(preparedTracks = tracks)
+    val libVlcPlayer = FakePlayer()
+    val libVlcCreations = AtomicInteger(0)
+    val viewModel = createViewModel(
+      DelayedRepository(channel(), CompletableDeferred(Unit)),
+      nativePlayerFactory = { nativePlayer },
+      libVlcPlayerFactory = {
+        libVlcCreations.incrementAndGet()
+        libVlcPlayer
+      },
+    )
+    InstrumentationRegistry.getInstrumentation().runOnMainSync { viewModel.resume() }
+
+    awaitCondition { viewModel.uiState.value.player === libVlcPlayer }
+
+    assertTrue(nativePlayer.released)
+    assertEquals(1, libVlcCreations.get())
+    assertNull(viewModel.uiState.value.error)
+  }
+
+  @Test
   fun unsupportedCodecError_switchesToLibVlc() {
     val nativePlayer = FakePlayer(PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED)
     val libVlcPlayer = FakePlayer()
@@ -592,6 +644,7 @@ class PlayerViewModelTest {
 @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
 private class FakePlayer(
   private val prepareErrorCode: Int? = null,
+  private val preparedTracks: Tracks = Tracks.EMPTY,
 ) : SimpleBasePlayer(Looper.getMainLooper()) {
   private var state = State.Builder()
     .setAvailableCommands(
@@ -633,7 +686,10 @@ private class FakePlayer(
 
   override fun handlePrepare(): ListenableFuture<*> {
     state = if (prepareErrorCode == null) {
-      state.buildUpon().setPlaybackState(Player.STATE_BUFFERING).build()
+      state.buildUpon()
+        .setPlaybackState(Player.STATE_BUFFERING)
+        .setPlaylist(state.playlist.map { it.buildUpon().setTracks(preparedTracks).build() })
+        .build()
     } else {
       state.buildUpon()
         .setPlaybackState(Player.STATE_IDLE)
