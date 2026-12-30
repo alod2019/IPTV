@@ -81,8 +81,9 @@ class DefaultPlaylistRepository(
 
   override fun observeChannels(playlistId: Long): Flow<List<Channel>> = combine(
     dao.observeChannels(playlistId),
+    dao.observeProgramRevision(playlistId),
     clockTicks(),
-  ) { channels, now ->
+  ) { channels, _, now ->
     val programsByChannel = dao.currentAndNextPrograms(playlistId, now)
       .groupBy(ProgramEntity::channelTvgId)
     channels.map { channel ->
@@ -90,9 +91,7 @@ class DefaultPlaylistRepository(
       val current = channelPrograms
         .filter { it.startMillis <= now && it.endMillis > now }
         .minWithOrNull(programSourceComparator)
-      val next = channelPrograms
-        .filter { it.startMillis > now }
-        .minWithOrNull(programSourceComparator)
+      val next = nextProgram(channelPrograms.filter { it.startMillis > now })
       toChannel(channel, current, next)
     }
   }
@@ -245,7 +244,7 @@ class DefaultPlaylistRepository(
         entity.id.takeIf { it != 0L }
       }
       val removedIds = previous.mapNotNull { entity -> entity.id.takeIf { it !in retainedIds } }
-      if (removedIds.isNotEmpty()) dao.deleteChannels(removedIds)
+      removedIds.chunked(CHANNEL_DELETE_BATCH_SIZE).forEach { dao.deleteChannels(it) }
       entities.filter { it.id != 0L }.forEach { dao.updateChannel(it) }
       dao.insertChannels(entities.filter { it.id == 0L })
       val lastChannelId = current.lastChannelId?.takeIf { id -> entities.any { it.id == id } }
@@ -373,42 +372,47 @@ class DefaultPlaylistRepository(
   ): List<Int?> {
     val matches = MutableList<Int?>(entities.size) { null }
     val matchedPrevious = mutableSetOf<Int>()
-    fun match(predicate: (ChannelEntity, ChannelEntity) -> Boolean) {
-      entities.forEachIndexed { index, entity ->
-        if (matches[index] != null) return@forEachIndexed
-        val previousIndex = previous.indices.firstOrNull { oldIndex ->
-          oldIndex !in matchedPrevious && predicate(entity, previous[oldIndex])
+    fun match(uniqueOnly: Boolean = false, key: (ChannelEntity) -> Any) {
+      val unmatchedEntities = entities.indices.filter { matches[it] == null }
+        .groupBy { key(entities[it]) }
+      val unmatchedPrevious = previous.indices.filter { it !in matchedPrevious }
+        .groupBy { key(previous[it]) }
+      unmatchedEntities.forEach { (matchKey, entityIndices) ->
+        val previousIndices = unmatchedPrevious[matchKey].orEmpty()
+        if (uniqueOnly && (entityIndices.size != 1 || previousIndices.size != 1)) {
+          return@forEach
         }
-        if (previousIndex != null) {
-          matches[index] = previousIndex
+        entityIndices.zip(previousIndices).forEach { (entityIndex, previousIndex) ->
+          matches[entityIndex] = previousIndex
           matchedPrevious += previousIndex
         }
       }
     }
-    match { entity, old ->
-      entity.tvgId == old.tvgId && entity.streamUrl.trim() == old.streamUrl.trim()
-    }
-    match { entity, old ->
-      entity.tvgId == old.tvgId && entity.streamUrl.streamIdentity() == old.streamUrl.streamIdentity()
-    }
-    match { entity, old -> entity.stableKey == old.stableKey }
-    val unmatchedEntities = entities.indices.filter { matches[it] == null }
-      .groupBy { channelBaseKey(entities[it].tvgId, entities[it].streamUrl) }
-    val unmatchedPrevious = previous.indices.filter { it !in matchedPrevious }
-      .groupBy { channelBaseKey(previous[it].tvgId, previous[it].streamUrl) }
-    unmatchedEntities.forEach { (baseKey, entityIndices) ->
-      val previousIndices = unmatchedPrevious[baseKey].orEmpty()
-      if (entityIndices.size == 1 && previousIndices.size == 1) {
-        matches[entityIndices.single()] = previousIndices.single()
-      }
-    }
+    match { it.tvgId to it.streamUrl.trim() }
+    match(uniqueOnly = true) { it.tvgId to it.streamUrl.streamIdentity() }
+    match { it.stableKey }
+    match(uniqueOnly = true) { channelBaseKey(it.tvgId, it.streamUrl) }
     return matches
   }
 
   private fun channelBaseKey(tvgId: String?, streamUrl: String): String =
     tvgId?.let { "tvg:$it" } ?: "url:${streamUrl.trim()}"
 
-  private fun String.streamIdentity(): String = trim().substringBefore('?').substringBefore('#')
+  private fun String.streamIdentity(): String {
+    val url = trim().toHttpUrlOrNull() ?: return trim().substringBefore('#')
+    val builder = url.newBuilder().fragment(null)
+    url.queryParameterNames
+      .filter { it.equals("token", ignoreCase = true) }
+      .forEach(builder::removeAllQueryParameters)
+    return builder.build().toString()
+  }
+
+  private fun nextProgram(upcoming: List<ProgramEntity>): ProgramEntity? {
+    val earliest = upcoming.minByOrNull(ProgramEntity::startMillis) ?: return null
+    return upcoming.filter { candidate ->
+      candidate.startMillis < earliest.endMillis && earliest.startMillis < candidate.endMillis
+    }.minWithOrNull(programSourceComparator)
+  }
 
   private fun ParsedChannel.duplicateKey(): String {
     val digest = MessageDigest.getInstance("SHA-256")
@@ -487,6 +491,7 @@ class DefaultPlaylistRepository(
   private companion object {
     const val DEFAULT_PLAYLIST_NAME = "IPTV"
     const val EMBEDDED_EPG_SOURCE_KEY = "embedded"
+    const val CHANNEL_DELETE_BATCH_SIZE = 900
     val programSourceComparator = compareBy<ProgramEntity>(
       { it.sourceKey != EMBEDDED_EPG_SOURCE_KEY },
       { it.sourceKey.substringAfter(':').toLongOrNull() ?: Long.MAX_VALUE },

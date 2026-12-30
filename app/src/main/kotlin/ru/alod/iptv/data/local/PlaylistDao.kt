@@ -8,6 +8,11 @@ import androidx.room.Transaction
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
+data class ProgramRevision(
+  val programCount: Int,
+  val maxRowId: Long?,
+)
+
 @Dao
 interface PlaylistDao {
   @Transaction
@@ -16,6 +21,11 @@ interface PlaylistDao {
 
   @Query("SELECT * FROM channels WHERE playlistId = :playlistId ORDER BY position")
   fun observeChannels(playlistId: Long): Flow<List<ChannelEntity>>
+
+  @Query(
+    "SELECT COUNT(*) AS programCount, MAX(rowid) AS maxRowId FROM programs WHERE playlistId = :playlistId",
+  )
+  fun observeProgramRevision(playlistId: Long): Flow<ProgramRevision>
 
   @Query(
     """
