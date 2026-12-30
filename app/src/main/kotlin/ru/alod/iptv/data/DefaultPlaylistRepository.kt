@@ -83,7 +83,8 @@ class DefaultPlaylistRepository(
     dao.observeChannels(playlistId),
     dao.observeProgramRevision(playlistId),
     clockTicks(),
-  ) { channels, _, now ->
+  ) { channels, _, _ ->
+    val now = clock()
     val programsByChannel = dao.currentAndNextPrograms(playlistId, now)
       .groupBy(ProgramEntity::channelTvgId)
     channels.map { channel ->
@@ -294,9 +295,9 @@ class DefaultPlaylistRepository(
     if (parsed.channels.isEmpty()) throw PlaylistImportException(ImportError.EMPTY)
   }
 
-  private fun clockTicks(): Flow<Long> = flow {
+  private fun clockTicks(): Flow<Unit> = flow {
     while (true) {
-      emit(clock())
+      emit(Unit)
       delay(60_000)
     }
   }
@@ -390,7 +391,7 @@ class DefaultPlaylistRepository(
     }
     match { it.tvgId to it.streamUrl.trim() }
     match(uniqueOnly = true) { it.tvgId to it.streamUrl.streamIdentity() }
-    match { it.stableKey }
+    match { Triple(it.stableKey, it.tvgId, it.streamUrl.streamIdentity()) }
     match(uniqueOnly = true) { channelBaseKey(it.tvgId, it.streamUrl) }
     return matches
   }

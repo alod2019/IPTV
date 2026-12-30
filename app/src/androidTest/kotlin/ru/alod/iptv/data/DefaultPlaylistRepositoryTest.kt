@@ -651,6 +651,33 @@ class DefaultPlaylistRepositoryTest {
   }
 
   @Test
+  fun duplicateStableKeys_doNotTransferStateAcrossChangedStreams() = runBlocking {
+    fun playlist(auth: String, reversed: Boolean = false): String {
+      val channelIds = listOf(1, 2).let { if (reversed) it.reversed() else it }
+      return buildString {
+        appendLine("#EXTM3U")
+        channelIds.forEach { channelId ->
+          appendLine("#EXTINF:-1 tvg-id=\"news\" group-title=\"News\",News")
+          appendLine("https://streams.test/play?channel=$channelId&auth=$auth")
+        }
+      }.trimEnd()
+    }
+    server.enqueue(MockResponse().setBody(playlist("old")))
+    val imported = repository.importUrl("Test", server.url("/list.m3u").toString())
+    val initial = repository.observeChannels(imported.playlistId).first()
+    val first = initial.single { it.streamUrl.contains("channel=1") }
+    repository.setFavorite(first.id, true)
+    repository.setLastChannel(imported.playlistId, first.id)
+    server.enqueue(MockResponse().setBody(playlist("new", reversed = true)))
+
+    repository.refresh(imported.playlistId)
+
+    val refreshed = repository.observeChannels(imported.playlistId).first()
+    assertTrue(refreshed.none { it.isFavorite })
+    assertEquals(null, repository.observePlaylists().first().single().lastChannelId)
+  }
+
+  @Test
   fun refresh_deletesMoreThanSqliteVariableLimitInBatches() = runBlocking {
     val names = Array(1_001) { index -> "Channel$index" }
     server.enqueue(MockResponse().setBody(playlist(*names)))
@@ -668,7 +695,7 @@ class DefaultPlaylistRepositoryTest {
 
   @Test
   fun nextEpgProgram_usesEarliestNonOverlappingStartAcrossSources() = runBlocking {
-    val epgRepository = createEpgRepository(now = 36_000_000L)
+    val epgRepository = createEpgRepository(clock = { 36_000_000L })
     val embeddedGuide = guide(
       "News",
       "Embedded at noon",
@@ -699,8 +726,9 @@ class DefaultPlaylistRepositoryTest {
   }
 
   @Test
-  fun collectedChannels_updateWhenExternalEpgProgramsAreAdded() = runBlocking {
-    val epgRepository = createEpgRepository()
+  fun collectedChannels_useCurrentTimeWhenExternalEpgProgramsAreAdded() = runBlocking {
+    var now = 59_000L
+    val epgRepository = createEpgRepository(clock = { now })
     server.enqueue(MockResponse().setBody(playlist("News")))
     val imported = epgRepository.importUrl("Test", server.url("/list.m3u").toString())
     val initialObserved = CompletableDeferred<Unit>()
@@ -714,21 +742,31 @@ class DefaultPlaylistRepositoryTest {
       }
     }
     withTimeout(5_000) { initialObserved.await() }
-    server.enqueue(MockResponse().setBody(guide("News", "Morning")))
+    now = 61_000L
+    server.enqueue(
+      MockResponse().setBody(
+        guide(
+          "News",
+          "Morning",
+          start = "19700101000100 +0000",
+          stop = "19700101000200 +0000",
+        ),
+      ),
+    )
 
     epgRepository.addEpgSource(imported.playlistId, server.url("/guide.xml").toString())
 
     assertEquals("Morning", updated.await().single().currentProgram?.title)
   }
 
-  private fun createEpgRepository(now: Long = 60_000L): DefaultPlaylistRepository = DefaultPlaylistRepository(
+  private fun createEpgRepository(clock: () -> Long = { 60_000L }): DefaultPlaylistRepository = DefaultPlaylistRepository(
     database,
     PlaylistSourceLoader(
       OkHttpClient(),
       ApplicationProvider.getApplicationContext<android.content.Context>().contentResolver,
     ),
     M3uParser(),
-    clock = { now },
+    clock = clock,
     epgLoader = ru.alod.iptv.data.epg.EpgLoader(OkHttpClient(), ru.alod.iptv.data.epg.XmlTvParser()),
   )
 
