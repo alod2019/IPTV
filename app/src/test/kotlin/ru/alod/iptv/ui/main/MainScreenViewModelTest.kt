@@ -1,5 +1,6 @@
 package ru.alod.iptv.ui.main
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -100,6 +101,31 @@ class MainScreenViewModelTest {
     val state = content(viewModel)
     assertEquals(1L, state.selectedPlaylistId)
     assertEquals(2, state.skippedChannels)
+    assertFalse(state.isRefreshing)
+  }
+
+  @Test
+  fun refreshResult_doesNotOverridePlaylistSelectedDuringRefresh() = runTest {
+    val repository = FakePlaylistRepository(
+      playlists = MutableStateFlow(
+        listOf(
+          Playlist(1, "First", PlaylistSource.URL, "https://example.com/first.m3u", null, 0, null),
+          Playlist(2, "Second", PlaylistSource.URL, "https://example.com/second.m3u", null, 0, null),
+        ),
+      ),
+    )
+    val refreshGate = CompletableDeferred<Unit>()
+    repository.refreshGate = refreshGate
+    val viewModel = MainScreenViewModel(repository)
+    viewModel.refresh()
+    viewModel.selectPlaylist(2)
+    viewModel.selectGroup("Movies")
+
+    refreshGate.complete(Unit)
+
+    val state = content(viewModel)
+    assertEquals(2L, state.selectedPlaylistId)
+    assertEquals("Movies", state.selectedGroup)
     assertFalse(state.isRefreshing)
   }
 
@@ -208,6 +234,7 @@ private class FakePlaylistRepository(
   var epgConfirmationRequests: Int = 0
   var confirmedEpg: Boolean? = null
   var importCompleted: Boolean = false
+  var refreshGate: CompletableDeferred<Unit>? = null
 
   override fun observePlaylists(): Flow<List<Playlist>> = observablePlaylists
 
@@ -225,7 +252,10 @@ private class FakePlaylistRepository(
     confirmEpg: suspend () -> Boolean,
   ): ImportResult = importResult(confirmEpg)
 
-  override suspend fun refresh(playlistId: Long): ImportResult = importResult()
+  override suspend fun refresh(playlistId: Long): ImportResult {
+    refreshGate?.await()
+    return importResult()
+  }
 
   override suspend fun addEpgSource(playlistId: Long, url: String): ImportResult {
     addedEpgSource = playlistId to url

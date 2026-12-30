@@ -19,7 +19,6 @@ import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import okio.Buffer
 import org.junit.After
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -42,14 +41,22 @@ class LibVlcPlayerTest {
     server = MockWebServer()
     val segment = InstrumentationRegistry.getInstrumentation().context.assets
       .open("hls/segment.ts").use { it.readBytes() }
+    val multiAudioSegment = InstrumentationRegistry.getInstrumentation().context.assets
+      .open("hls/multi-audio.ts").use { it.readBytes() }
     server.dispatcher = object : Dispatcher() {
       override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
         "/stream.m3u8" -> MockResponse()
           .setHeader("Content-Type", "application/vnd.apple.mpegurl")
           .setBody(hlsManifest())
+        "/multi-audio.m3u8" -> MockResponse()
+          .setHeader("Content-Type", "application/vnd.apple.mpegurl")
+          .setBody(hlsManifest("/multi-audio.ts"))
         "/segment.ts" -> MockResponse()
           .setHeader("Content-Type", "video/mp2t")
           .setBody(Buffer().write(segment))
+        "/multi-audio.ts" -> MockResponse()
+          .setHeader("Content-Type", "video/mp2t")
+          .setBody(Buffer().write(multiAudioSegment))
         else -> MockResponse().setResponseCode(404)
       }
     }
@@ -108,8 +115,8 @@ class LibVlcPlayerTest {
   }
 
   @Test
-  fun audioTrack_canBeSelected() {
-    val streamUrl = server.url("/stream.m3u8").toString()
+  fun selectedAudioTrack_survivesStopAndPrepare() {
+    val streamUrl = server.url("/multi-audio.m3u8").toString()
     activityRule.scenario.onActivity { activity ->
       val libVlcPlayer = LibVlcPlayer(activity)
       player = libVlcPlayer
@@ -133,42 +140,65 @@ class LibVlcPlayerTest {
       libVlcPlayer.play()
     }
     awaitPlaybackReady()
-    awaitAudioTrack()
+    awaitAudioTrack(minimumCount = 2)
 
+    var selectedTrackId = 0
     activityRule.scenario.onActivity {
       val currentPlayer = requireNotNull(player)
       val audioGroup = currentPlayer.currentTracks.groups.single { it.type == C.TRACK_TYPE_AUDIO }
-      assertEquals(1, audioGroup.length)
+      val trackIndex = (0 until audioGroup.length).first { !audioGroup.isTrackSelected(it) }
+      selectedTrackId = audioGroup.getTrackFormat(trackIndex).id!!.toInt()
       currentPlayer.trackSelectionParameters = currentPlayer.trackSelectionParameters.buildUpon()
-        .setOverrideForType(TrackSelectionOverride(audioGroup.mediaTrackGroup, 0))
+        .setOverrideForType(TrackSelectionOverride(audioGroup.mediaTrackGroup, trackIndex))
         .build()
     }
+    awaitAudioTrackSelection(selectedTrackId)
 
-    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+    activityRule.scenario.onActivity {
+      val currentPlayer = requireNotNull(player)
+      currentPlayer.stop()
+      currentPlayer.prepare()
+      currentPlayer.play()
+    }
+
+    awaitPlaybackReady()
+    awaitAudioTrack(minimumCount = 2)
+    awaitAudioTrackSelection(selectedTrackId)
+  }
+
+  private fun awaitAudioTrack(minimumCount: Int = 1) {
+    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+    while (System.nanoTime() < deadline) {
+      var hasEnoughAudioTracks = false
+      activityRule.scenario.onActivity {
+        hasEnoughAudioTracks = player?.currentTracks?.groups
+          ?.filter { it.type == C.TRACK_TYPE_AUDIO }
+          ?.sumOf { it.length }
+          ?.let { it >= minimumCount } == true
+      }
+      if (hasEnoughAudioTracks) return
+      Thread.sleep(25)
+    }
+    throw AssertionError("libVLC audio tracks were not published")
+  }
+
+  private fun awaitAudioTrackSelection(trackId: Int) {
+    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
     while (System.nanoTime() < deadline) {
       var isSelected = false
       activityRule.scenario.onActivity {
         isSelected = player?.currentTracks?.groups
-          ?.single { it.type == C.TRACK_TYPE_AUDIO }
-          ?.isTrackSelected(0) == true
+          ?.filter { it.type == C.TRACK_TYPE_AUDIO }
+          ?.any { group ->
+            (0 until group.length).any { index ->
+              group.getTrackFormat(index).id?.toIntOrNull() == trackId && group.isTrackSelected(index)
+            }
+          } == true
       }
       if (isSelected) return
       Thread.sleep(25)
     }
     throw AssertionError("libVLC audio track was not selected")
-  }
-
-  private fun awaitAudioTrack() {
-    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-    while (System.nanoTime() < deadline) {
-      var hasAudioTrack = false
-      activityRule.scenario.onActivity {
-        hasAudioTrack = player?.currentTracks?.groups?.any { it.type == C.TRACK_TYPE_AUDIO } == true
-      }
-      if (hasAudioTrack) return
-      Thread.sleep(25)
-    }
-    throw AssertionError("libVLC audio track was not published")
   }
 
   private fun awaitPlaybackReady() {
@@ -197,14 +227,14 @@ class LibVlcPlayerTest {
     throw AssertionError("Media3 controller did not become visible")
   }
 
-  private fun hlsManifest(): String = buildString {
+  private fun hlsManifest(segmentPath: String = "/segment.ts"): String = buildString {
     appendLine("#EXTM3U")
     appendLine("#EXT-X-VERSION:3")
     appendLine("#EXT-X-TARGETDURATION:1")
     appendLine("#EXT-X-MEDIA-SEQUENCE:0")
     repeat(30) {
       appendLine("#EXTINF:1.0,")
-      appendLine(server.url("/segment.ts"))
+      appendLine(server.url(segmentPath))
     }
     appendLine("#EXT-X-ENDLIST")
   }.trimEnd()

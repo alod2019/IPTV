@@ -14,12 +14,17 @@ import okhttp3.Request
 import ru.alod.iptv.domain.model.ImportError
 import ru.alod.iptv.domain.model.PlaylistImportException
 
+data class LoadedPlaylist(
+  val text: String,
+  val baseUrl: String,
+)
+
 class PlaylistSourceLoader(
   private val client: OkHttpClient,
   private val contentResolver: ContentResolver,
   private val maximumBytes: Int = MAXIMUM_PLAYLIST_BYTES,
 ) {
-  suspend fun loadUrl(url: String): String = withContext(Dispatchers.IO) {
+  suspend fun loadUrl(url: String): LoadedPlaylist = withContext(Dispatchers.IO) {
     val request = try {
       Request.Builder().url(url.trim()).build()
     } catch (exception: IllegalArgumentException) {
@@ -29,7 +34,10 @@ class PlaylistSourceLoader(
       client.newCall(request).execute().use { response ->
         if (!response.isSuccessful) throw PlaylistImportException(ImportError.HTTP)
         val body = response.body
-        PlaylistDecoder.decode(body.byteStream().readLimited(maximumBytes))
+        LoadedPlaylist(
+          text = PlaylistDecoder.decode(body.byteStream().readLimited(maximumBytes)),
+          baseUrl = response.request.url.toString(),
+        )
       }
     } catch (exception: PlaylistImportException) {
       throw exception

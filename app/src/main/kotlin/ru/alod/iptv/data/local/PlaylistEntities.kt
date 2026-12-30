@@ -37,11 +37,13 @@ data class PlaylistEntity(
     Index("groupName"),
     Index("isFavorite"),
     Index(value = ["playlistId", "stableKey"], unique = true),
+    Index(value = ["playlistId", "position"]),
   ],
 )
 data class ChannelEntity(
   @PrimaryKey(autoGenerate = true) val id: Long = 0,
   val playlistId: Long,
+  val position: Int,
   val stableKey: String,
   val name: String,
   val streamUrl: String,

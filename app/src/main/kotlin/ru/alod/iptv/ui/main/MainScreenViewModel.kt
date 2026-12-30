@@ -60,11 +60,11 @@ class MainScreenViewModel(
     }
   }
 
-  fun importUrl(name: String, url: String) = runImport {
+  fun importUrl(name: String, url: String) = runImport(selectPlaylistOnSuccess = true) {
     repository.importUrl(name, url, ::confirmEpg)
   }
 
-  fun importFile(name: String, uri: String) = runImport {
+  fun importFile(name: String, uri: String) = runImport(selectPlaylistOnSuccess = true) {
     repository.importFile(name, uri, ::confirmEpg)
   }
 
@@ -143,19 +143,23 @@ class MainScreenViewModel(
     }
   }
 
-  private fun runImport(import: suspend () -> ImportResult) {
+  private fun runImport(
+    selectPlaylistOnSuccess: Boolean = false,
+    import: suspend () -> ImportResult,
+  ) {
     if (content().isRefreshing) return
     _uiState.value = content().copy(isRefreshing = true, operationError = null)
     viewModelScope.launch {
       runCatching { import() }
         .onSuccess { result ->
-          _uiState.value = content().copy(
+          val current = content()
+          _uiState.value = current.copy(
             isRefreshing = false,
-            selectedPlaylistId = result.playlistId,
+            selectedPlaylistId = if (selectPlaylistOnSuccess) result.playlistId else current.selectedPlaylistId,
             skippedChannels = result.skippedChannels.takeIf { it > 0 },
             epgError = result.epgError,
           )
-          observeChannels(result.playlistId)
+          if (selectPlaylistOnSuccess) observeChannels(result.playlistId)
         }
         .onFailure {
           _uiState.value = content().copy(isRefreshing = false, operationError = it.toImportError())

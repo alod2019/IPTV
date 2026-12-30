@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
+import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -13,7 +14,7 @@ interface PlaylistDao {
   @Query("SELECT * FROM playlists ORDER BY id")
   fun observePlaylists(): Flow<List<PlaylistWithEpgSources>>
 
-  @Query("SELECT * FROM channels WHERE playlistId = :playlistId ORDER BY id")
+  @Query("SELECT * FROM channels WHERE playlistId = :playlistId ORDER BY position")
   fun observeChannels(playlistId: Long): Flow<List<ChannelEntity>>
 
   @Query(
@@ -30,6 +31,7 @@ interface PlaylistDao {
               FROM programs AS currentProgram
               WHERE currentProgram.playlistId = program.playlistId
                 AND currentProgram.channelTvgId = program.channelTvgId
+                AND currentProgram.sourceKey = program.sourceKey
                 AND currentProgram.startMillis <= :now
                 AND currentProgram.endMillis > :now
             )
@@ -41,6 +43,7 @@ interface PlaylistDao {
               FROM programs AS nextProgram
               WHERE nextProgram.playlistId = program.playlistId
                 AND nextProgram.channelTvgId = program.channelTvgId
+                AND nextProgram.sourceKey = program.sourceKey
                 AND nextProgram.startMillis > :now
             )
           )
@@ -53,7 +56,7 @@ interface PlaylistDao {
   @Query("SELECT * FROM playlists WHERE id = :playlistId")
   suspend fun playlist(playlistId: Long): PlaylistEntity?
 
-  @Query("SELECT * FROM channels WHERE playlistId = :playlistId")
+  @Query("SELECT * FROM channels WHERE playlistId = :playlistId ORDER BY position")
   suspend fun channels(playlistId: Long): List<ChannelEntity>
 
   @Query("SELECT * FROM channels WHERE id = :channelId")
@@ -77,11 +80,14 @@ interface PlaylistDao {
   @Insert(onConflict = OnConflictStrategy.ABORT)
   suspend fun insertChannels(channels: List<ChannelEntity>): List<Long>
 
+  @Update
+  suspend fun updateChannel(channel: ChannelEntity)
+
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun insertPrograms(programs: List<ProgramEntity>)
 
-  @Query("DELETE FROM channels WHERE playlistId = :playlistId")
-  suspend fun deleteChannels(playlistId: Long)
+  @Query("DELETE FROM channels WHERE id IN (:channelIds)")
+  suspend fun deleteChannels(channelIds: List<Long>)
 
   @Query("DELETE FROM programs WHERE playlistId = :playlistId")
   suspend fun deletePrograms(playlistId: Long)
@@ -121,6 +127,9 @@ interface PlaylistDao {
   @Query("UPDATE channels SET isFavorite = :isFavorite WHERE id = :channelId")
   suspend fun setFavorite(channelId: Long, isFavorite: Boolean)
 
-  @Query("UPDATE playlists SET lastChannelId = :channelId WHERE id = :playlistId")
+  @Query(
+    "UPDATE playlists SET lastChannelId = :channelId WHERE id = :playlistId " +
+      "AND EXISTS (SELECT 1 FROM channels WHERE id = :channelId AND playlistId = :playlistId)",
+  )
   suspend fun setLastChannel(playlistId: Long, channelId: Long)
 }

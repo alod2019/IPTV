@@ -215,9 +215,7 @@ class LibVlcPlayer(
   override fun handleSetTrackSelectionParameters(
     parameters: TrackSelectionParameters,
   ): ListenableFuture<*> {
-    val audioOverride = parameters.overrides.values.firstOrNull { it.type == C.TRACK_TYPE_AUDIO }
-    val trackIndex = audioOverride?.trackIndices?.firstOrNull()
-    val trackId = trackIndex?.let { audioOverride.mediaTrackGroup.getFormat(it).id?.toIntOrNull() }
+    val trackId = parameters.selectedAudioTrackId()
     if (trackId != null) mediaPlayer.setAudioTrack(trackId)
     state = state.buildUpon().setTrackSelectionParameters(parameters).build()
     refreshAudioTracks()
@@ -364,6 +362,12 @@ class LibVlcPlayer(
 
   private fun refreshAudioTracks() {
     val audioTracks = mediaPlayer.audioTracks.orEmpty().filter { it.id >= 0 }
+    val requestedTrackId = state.trackSelectionParameters.selectedAudioTrackId()
+    if (requestedTrackId != null && mediaPlayer.audioTrack != requestedTrackId &&
+      audioTracks.any { it.id == requestedTrackId }
+    ) {
+      mediaPlayer.setAudioTrack(requestedTrackId)
+    }
     currentTracks = if (audioTracks.isEmpty()) {
       Tracks.EMPTY
     } else {
@@ -387,6 +391,12 @@ class LibVlcPlayer(
       )
     }
     refreshPlaylist()
+  }
+
+  private fun TrackSelectionParameters.selectedAudioTrackId(): Int? {
+    val audioOverride = overrides.values.firstOrNull { it.type == C.TRACK_TYPE_AUDIO }
+    val trackIndex = audioOverride?.trackIndices?.firstOrNull()
+    return trackIndex?.let { audioOverride.mediaTrackGroup.getFormat(it).id?.toIntOrNull() }
   }
 
   private fun refreshPlaylist() {

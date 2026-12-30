@@ -181,7 +181,7 @@ class PlayerViewModel(
   fun selectAudioTrack(track: AudioTrackOption) {
     val player = player ?: return
     player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-      .setOverrideForType(TrackSelectionOverride(track.mediaTrackGroup, track.trackIndex))
+      .setOverrideForType(TrackSelectionOverride(track.mediaTrackGroup, track.trackIndices))
       .build()
   }
 
@@ -398,7 +398,7 @@ data class PlayerUiState(
 
 data class AudioTrackOption(
   val mediaTrackGroup: TrackGroup,
-  val trackIndex: Int,
+  val trackIndices: List<Int>,
   val number: Int,
   val label: String?,
   val isSelected: Boolean,
@@ -415,18 +415,39 @@ enum class PlayerError {
 internal fun Tracks.toAudioTrackOptions(): List<AudioTrackOption> {
   var trackNumber = 0
   return groups.filter { it.type == C.TRACK_TYPE_AUDIO }.flatMap { group ->
-    (0 until group.length).mapNotNull { trackIndex ->
-      if (!group.isTrackSupported(trackIndex)) return@mapNotNull null
-      val format = group.getTrackFormat(trackIndex)
-      trackNumber++
-      AudioTrackOption(
-        mediaTrackGroup = group.mediaTrackGroup,
-        trackIndex = trackIndex,
-        number = trackNumber,
-        label = format.label?.takeIf(String::isNotBlank)
-          ?: format.language?.takeIf(String::isNotBlank),
-        isSelected = group.isTrackSelected(trackIndex),
-      )
+    val supportedIndices = (0 until group.length).filter(group::isTrackSupported)
+    when {
+      supportedIndices.isEmpty() -> emptyList()
+      group.isAdaptiveSupported -> {
+        trackNumber++
+        val label = supportedIndices.asSequence()
+          .map(group::getTrackFormat)
+          .mapNotNull { format ->
+            format.label?.takeIf(String::isNotBlank) ?: format.language?.takeIf(String::isNotBlank)
+          }
+          .firstOrNull()
+        listOf(
+          AudioTrackOption(
+            mediaTrackGroup = group.mediaTrackGroup,
+            trackIndices = supportedIndices,
+            number = trackNumber,
+            label = label,
+            isSelected = supportedIndices.any(group::isTrackSelected),
+          ),
+        )
+      }
+      else -> supportedIndices.map { trackIndex ->
+        val format = group.getTrackFormat(trackIndex)
+        trackNumber++
+        AudioTrackOption(
+          mediaTrackGroup = group.mediaTrackGroup,
+          trackIndices = listOf(trackIndex),
+          number = trackNumber,
+          label = format.label?.takeIf(String::isNotBlank)
+            ?: format.language?.takeIf(String::isNotBlank),
+          isSelected = group.isTrackSelected(trackIndex),
+        )
+      }
     }
   }
 }

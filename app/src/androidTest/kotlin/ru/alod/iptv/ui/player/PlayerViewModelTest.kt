@@ -476,6 +476,44 @@ class PlayerViewModelTest {
   }
 
   @Test
+  fun adaptiveAudioTrackSelection_keepsAllSupportedVariants() {
+    val trackGroup = TrackGroup(
+      Format.Builder().setSampleMimeType("audio/mp4a-latm").setLabel("Russian").setAverageBitrate(64_000).build(),
+      Format.Builder().setSampleMimeType("audio/mp4a-latm").setLabel("Russian").setAverageBitrate(128_000).build(),
+    )
+    val tracks = Tracks(
+      listOf(
+        Tracks.Group(
+          trackGroup,
+          true,
+          intArrayOf(C.FORMAT_HANDLED, C.FORMAT_HANDLED),
+          booleanArrayOf(true, false),
+        ),
+      ),
+    )
+    val nativePlayer = FakePlayer(preparedTracks = tracks)
+    val viewModel = createViewModel(
+      DelayedRepository(channel(), CompletableDeferred(Unit)),
+      nativePlayerFactory = { nativePlayer },
+    )
+    InstrumentationRegistry.getInstrumentation().runOnMainSync { viewModel.resume() }
+    awaitCondition { viewModel.uiState.value.audioTracks.size == 1 }
+
+    val option = viewModel.uiState.value.audioTracks.single()
+    assertEquals("Russian", option.label)
+    assertEquals(listOf(0, 1), option.trackIndices)
+    assertTrue(option.isSelected)
+    InstrumentationRegistry.getInstrumentation().runOnMainSync {
+      viewModel.selectAudioTrack(option)
+    }
+
+    InstrumentationRegistry.getInstrumentation().runOnMainSync {
+      val override = nativePlayer.trackSelectionParameters.overrides[trackGroup]
+      assertEquals(listOf(0, 1), override?.trackIndices)
+    }
+  }
+
+  @Test
   fun unsupportedCodecError_switchesToLibVlc() {
     val nativePlayer = FakePlayer(PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED)
     val libVlcPlayer = FakePlayer()
