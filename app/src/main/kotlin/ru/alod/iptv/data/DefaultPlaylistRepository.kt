@@ -373,14 +373,16 @@ class DefaultPlaylistRepository(
   ): List<Int?> {
     val matches = MutableList<Int?>(entities.size) { null }
     val matchedPrevious = mutableSetOf<Int>()
-    fun match(uniqueOnly: Boolean = false, key: (ChannelEntity) -> Any) {
+    fun match(uniqueOnly: Boolean = false, uniqueAcrossAll: Boolean = false, key: (ChannelEntity) -> Any) {
       val unmatchedEntities = entities.indices.filter { matches[it] == null }
         .groupBy { key(entities[it]) }
       val unmatchedPrevious = previous.indices.filter { it !in matchedPrevious }
         .groupBy { key(previous[it]) }
+      val entityGroups = if (uniqueAcrossAll) entities.indices.groupBy { key(entities[it]) } else unmatchedEntities
+      val previousGroups = if (uniqueAcrossAll) previous.indices.groupBy { key(previous[it]) } else unmatchedPrevious
       unmatchedEntities.forEach { (matchKey, entityIndices) ->
         val previousIndices = unmatchedPrevious[matchKey].orEmpty()
-        if (uniqueOnly && (entityIndices.size != 1 || previousIndices.size != 1)) {
+        if (uniqueOnly && (entityGroups[matchKey]?.size != 1 || previousGroups[matchKey]?.size != 1)) {
           return@forEach
         }
         entityIndices.zip(previousIndices).forEach { (entityIndex, previousIndex) ->
@@ -392,7 +394,7 @@ class DefaultPlaylistRepository(
     match { it.tvgId to it.streamUrl.trim() }
     match(uniqueOnly = true) { it.tvgId to it.streamUrl.streamIdentity() }
     match { Triple(it.stableKey, it.tvgId, it.streamUrl.streamIdentity()) }
-    match(uniqueOnly = true) { channelBaseKey(it.tvgId, it.streamUrl) }
+    match(uniqueOnly = true, uniqueAcrossAll = true) { channelBaseKey(it.tvgId, it.streamUrl) }
     return matches
   }
 

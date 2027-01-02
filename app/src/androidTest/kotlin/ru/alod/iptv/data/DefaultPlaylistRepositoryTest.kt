@@ -678,6 +678,34 @@ class DefaultPlaylistRepositoryTest {
   }
 
   @Test
+  fun replacedDuplicate_doesNotInheritRemovedChannelState() = runBlocking {
+    fun playlist(vararg channelIds: Int): String = buildString {
+      appendLine("#EXTM3U")
+      channelIds.forEach { channelId ->
+        appendLine("#EXTINF:-1 tvg-id=\"news\" group-title=\"News\",News")
+        appendLine("https://streams.test/play?channel=$channelId&auth=old")
+      }
+    }.trimEnd()
+    server.enqueue(MockResponse().setBody(playlist(1, 2)))
+    val imported = repository.importUrl("Test", server.url("/list.m3u").toString())
+    val initial = repository.observeChannels(imported.playlistId).first()
+    val retained = initial.single { it.streamUrl.contains("channel=1") }
+    val removed = initial.single { it.streamUrl.contains("channel=2") }
+    repository.setFavorite(removed.id, true)
+    repository.setLastChannel(imported.playlistId, removed.id)
+    server.enqueue(MockResponse().setBody(playlist(1, 3)))
+
+    repository.refresh(imported.playlistId)
+
+    val refreshed = repository.observeChannels(imported.playlistId).first()
+    assertEquals(retained.id, refreshed.single { it.streamUrl.contains("channel=1") }.id)
+    val replacement = refreshed.single { it.streamUrl.contains("channel=3") }
+    assertTrue(replacement.id != removed.id)
+    assertTrue(!replacement.isFavorite)
+    assertEquals(null, repository.observePlaylists().first().single().lastChannelId)
+  }
+
+  @Test
   fun refresh_deletesMoreThanSqliteVariableLimitInBatches() = runBlocking {
     val names = Array(1_001) { index -> "Channel$index" }
     server.enqueue(MockResponse().setBody(playlist(*names)))
